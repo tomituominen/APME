@@ -1,6 +1,6 @@
 // Keyboard, focus and popup behaviour found in the bug sweep (one test per
 // GitHub issue unless noted).
-const { test, expect, loadMermaid, nodeIdByLabel, onDialog } = require("../helpers/app");
+const { test, expect, loadMermaid, nodeIdByLabel, nodePagePos, onDialog } = require("../helpers/app");
 
 const GRAPH = [
   "flowchart RL",
@@ -115,3 +115,17 @@ test.describe("graph keys are ignored while a button or link has focus (#15)", (
     expect(await graphState(app)).toEqual(before);
   });
 });
+
+for (const how of ["hovered", "right-clicked"]) {
+  test(`deleting the ${how} node logs no console errors (#26)`, async ({ app }) => {
+    await setup(app);
+    const p = await nodePagePos(app, "b");
+    if (how === "hovered") await app.mouse.move(p.x, p.y);
+    else await app.mouse.click(p.x, p.y, { button: "right" });
+    await app.evaluate(() => window.__apme.network.selectNodes(["b"]));
+    await app.keyboard.press("Delete");
+    expect(await app.evaluate(() => window.__apme.nodes.get("b"))).toBeNull();
+    await app.evaluate(() => window.__apme.visRedrawNow());
+    // the fixture fails the test on any console error
+  });
+}
