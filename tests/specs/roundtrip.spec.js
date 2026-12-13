@@ -92,3 +92,17 @@ test("a renamed prototype-name id never merges with an existing id (#5)", async 
   }));
   expect(g).toEqual({ labels: ["A", "B", "C"], loops: 0, edges: 2 });
 });
+
+test("ids starting with an underscore are imported (#6)", async ({ app }) => {
+  await loadMermaid(app, 'flowchart LR\n  x["A"]\n  _y["B"]\n  __proto__["C"]\n  x --- _y\n  _y --- __proto__');
+  const first = await save(app);
+  for (const text of [null, first]) {
+    if (text) await loadMermaid(app, text);
+    const g = await app.evaluate(() => ({
+      labels: window.__apme.nodes.get().map((n) => n.label).sort(),
+      edges: window.__apme.edges.length,
+      prototypeIntact: Object.getPrototypeOf({}) === Object.prototype && !("C" in {}),
+    }));
+    expect(g).toEqual({ labels: ["A", "B", "C"], edges: 2, prototypeIntact: true });
+  }
+});

@@ -4571,9 +4571,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       .filter(function (l) { return l.length > 0 && !/^\s*%%/.test(l); });
 
     /*  Mermaid id token: generous enough to hold UUIDs (digits/letters/
-        underscores/hyphens). Must start with a letter or digit so a stray
-        hyphen at the front isn't read as part of an id. */
-    var ID = "[A-Za-z0-9][A-Za-z0-9_-]*";
+        underscores/hyphens). Must not start with a hyphen, so a stray one
+        at the front isn't read as part of an id; a leading underscore is
+        valid Mermaid (safeId renames `__proto__` and friends). */
+    var ID = "[A-Za-z0-9_][A-Za-z0-9_-]*";
     /*  Quoted label. Mermaid has no backslash escapes (a quote inside a
         label is written #quot;, see escapeMermaid), so a `"` always ends it
         and a label may end in a backslash. */
