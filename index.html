@@ -1040,7 +1040,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       cleanly on the left↔right flow. */
   var CURVE_TYPES = ["basis", "linear", "bumpX", "bumpY", "cardinal",
     "catmullRom", "monotoneX", "monotoneY", "natural", "step", "stepAfter", "stepBefore"];
-  var EXPORT_CURVE = "bumpX";
+  var DEFAULT_CURVE = "bumpX";
+  var EXPORT_CURVE = DEFAULT_CURVE;
   var statusTimer = null;
   /*  Id of the node the mouse is currently hovering (or null). Its connected
       edges brighten, same as a selected line (see highlightedEdgeSet). */
@@ -4683,12 +4684,14 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   }
 
   /*  Point EXPORT_CURVE (and the toolbar dropdown) at a curve name if it's one
-      we offer. Used on import so re-saving keeps the file's curve. */
+      we offer; returns whether it was. Used on import so re-saving keeps the
+      file's curve. */
   function setExportCurve(name) {
-    if (CURVE_TYPES.indexOf(name) < 0) return;
+    if (CURVE_TYPES.indexOf(name) < 0) return false;
     EXPORT_CURVE = name;
     var sel = document.getElementById("curve-select");
     if (sel) sel.value = name;
+    return true;
   }
 
   /*  Apply the parser's id renames (see safeId in parseMermaidBody) to the
@@ -4718,10 +4721,6 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
   function loadMermaid(text, filename) {
     var body = stripMermaidFence(text);
-    /*  Adopt the curve from the file's init directive, if present, so the
-        dropdown reflects it and a re-save preserves it. */
-    var cm = /"curve"\s*:\s*"([A-Za-z]+)"/.exec(body);
-    if (cm) setExportCurve(cm[1]);
     var meta = extractAPMData(body);
     var parsed;
     try {
@@ -4737,6 +4736,12 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     if (meta) remapMetaIds(meta, parsed.idMap);
 
     clearGraph(true);
+    /*  The curve belongs to the file: adopt its init directive's curve so the
+        dropdown reflects it and a re-save keeps it, else the default (never
+        the previous file's). Only now, after the checks above, so a rejected
+        file changes nothing. */
+    var cm = /"curve"\s*:\s*"([A-Za-z]+)"/.exec(body);
+    if (!(cm && setExportCurve(cm[1]))) setExportCurve(DEFAULT_CURVE);
 
     /*  Decide which node is the master:
           1) APM-DATA's `master` id (authoritative, written by this tool),

@@ -1,7 +1,7 @@
 // Save/load edge cases found in the bug sweep (one test per GitHub issue).
 // Each loads a file, saves it, reloads the saved text and checks that
 // nothing changed or went missing.
-const { test, expect, loadMermaid } = require("../helpers/app");
+const { test, expect, loadMermaid, onDialog } = require("../helpers/app");
 
 const save = (page) => page.evaluate(() => window.__apme.exportMermaid());
 
@@ -105,4 +105,23 @@ test("ids starting with an underscore are imported (#6)", async ({ app }) => {
     }));
     expect(g).toEqual({ labels: ["A", "B", "C"], edges: 2, prototypeIntact: true });
   }
+});
+
+test("the curve comes from the file being opened, never the previous one (#7)", async ({ app }) => {
+  const curve = () => app.evaluate(() => document.getElementById("curve-select").value);
+  const withCurve = '%%{init: {"flowchart": {"curve": "linear"}}}%%\nflowchart RL\n  a["A"]\n  b["B"]\n  a --- b';
+  await loadMermaid(app, withCurve);
+  expect(await curve()).toBe("linear");
+
+  // A plain file (no init line) gets the default.
+  await loadMermaid(app, 'flowchart RL\n  a["A"]\n  b["B"]\n  a --- b');
+  expect(await curve()).toBe("bumpX");
+  expect(await save(app)).toContain('"curve": "bumpX"');
+
+  // A rejected file (no nodes) changes nothing and leaves the map clean.
+  onDialog(app, (d) => d.accept());
+  await app.evaluate((t) => window.__apme.loadMermaid(t, "empty.md"),
+    '%%{init: {"flowchart": {"curve": "step"}}}%%\nflowchart RL\n');
+  expect(await curve()).toBe("bumpX");
+  expect(await app.evaluate(() => window.__apme.hasUnsavedChanges())).toBe(false);
 });
