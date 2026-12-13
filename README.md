@@ -99,6 +99,11 @@ fresh history; it's kept in memory only, not saved with the file.
 
 ### Mouse gestures
 
+- **Scroll wheel / two-finger trackpad scroll**: pan the map, up, down, left
+  and right (**Shift** + wheel pans sideways).
+- **Pinch** (trackpad) or **⌘/Ctrl + wheel**: zoom, in proportion to the
+  gesture and around the pointer, between 0.3% and 500%. A pinch in Safari
+  works too. **F** fits the whole graph.
 - **Drag a line**: bend it (smooth quadratic Bezier; the click point follows
   the cursor).
 - **Double-click a line**: toggle solid / dotted. New lines start **dotted**

@@ -3955,6 +3955,114 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     };
   }
 
+  /*  View input: wheel, trackpad pinch and zoom limits.
+
+      Plain wheel / two-finger scroll PANS the map (both axes); pinch and
+      Ctrl/Cmd+wheel ZOOM in proportion to the gesture. vis-network's own
+      wheel handler zooms a fixed 10% per event from the sign of deltaY, so
+      we stop wheel events before vis sees them (capture phase on #network)
+      and drive the view with moveTo(). We do NOT set interaction.zoomView
+      to false: vis's zoom() checks that flag, so it would also kill the
+      touch pinch (Hammer -> onPinch -> zoom()), which works today.
+
+      Zoom limits apply to every path: our wheel and gesture handlers go
+      through setViewScale(); vis's touch pinch is clamped from its "zoom"
+      event; fit() is clamped right after (or on "animationFinished" when
+      animated). MIN_SCALE lets the largest allowed map (node coordinates
+      are capped at +-MAX_COORD, a 200,000 unit extent) fit a ~1280 x 750
+      canvas (750 / 200000 = 0.00375). */
+  var MIN_SCALE = 0.003;
+  var MAX_SCALE = 5;
+  var WHEEL_ZOOM_K = 0.01;      /* zoom = exp(-delta * K): a pinch event of 1..5 is 1..5% */
+  var WHEEL_ZOOM_MAX_DELTA = 12; /* cap per event, so a mouse notch (100) is ~13%, not 2.7x */
+  var WHEEL_LINE_PX = 16;       /* deltaMode 1 (lines) to pixels */
+  var _viewInputBound = false;
+  var _gestureStartScale = 1;
+
+  function clampScale(s) {
+    return Math.max(MIN_SCALE, Math.min(MAX_SCALE, s));
+  }
+
+  /*  Set the zoom to `s` (clamped) keeping the point under DOM position
+      (px, py), relative to the #network box, fixed on screen. */
+  function setViewScale(s, px, py) {
+    if (!network) return;
+    var oldS = network.getScale() || 1;
+    s = clampScale(s);
+    if (s === oldS) return;
+    var c = network.DOMtoCanvas({ x: px, y: py });
+    var el = document.getElementById("network");
+    var cx = el.clientWidth / 2, cy = el.clientHeight / 2;
+    network.moveTo({
+      position: { x: c.x - (px - cx) / s, y: c.y - (py - cy) / s },
+      scale: s,
+      animation: false
+    });
+  }
+
+  /*  Pull the zoom back into range, around the centre of the canvas (or
+      the given DOM point). Cheap no-op when already in range. */
+  function clampViewScale(px, py) {
+    if (!network) return;
+    var s = network.getScale();
+    if (s >= MIN_SCALE && s <= MAX_SCALE) return;
+    var el = document.getElementById("network");
+    setViewScale(s, px != null ? px : el.clientWidth / 2, py != null ? py : el.clientHeight / 2);
+  }
+
+  /*  Fit the whole graph, then clamp (fit can go below MIN_SCALE for a
+      map spanning more than the coordinate cap allows to fit). */
+  function fitView(opts) {
+    if (!network) return;
+    network.fit(opts);
+    if (!opts || !opts.animation) clampViewScale();   /* animated: see animationFinished */
+  }
+
+  function bindViewInput() {
+    var el = document.getElementById("network");
+    if (!el || _viewInputBound) return;
+    _viewInputBound = true;
+
+    el.addEventListener("wheel", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!network) return;
+      /*  A button is held: a node, bend or pan drag is in progress. Leave
+          it alone rather than moving the view under the cursor. */
+      if (e.buttons) return;
+      var f = e.deltaMode === 1 ? WHEEL_LINE_PX : (e.deltaMode === 2 ? el.clientHeight : 1);
+      var dx = e.deltaX * f, dy = e.deltaY * f;
+      var r = el.getBoundingClientRect();
+      if (e.ctrlKey || e.metaKey) {
+        var d = Math.max(-WHEEL_ZOOM_MAX_DELTA, Math.min(WHEEL_ZOOM_MAX_DELTA, dy));
+        if (d) setViewScale(network.getScale() * Math.exp(-d * WHEEL_ZOOM_K), e.clientX - r.left, e.clientY - r.top);
+        return;
+      }
+      if (e.shiftKey && dx === 0) { dx = dy; dy = 0; }   /* mouse convention: Shift+wheel = horizontal */
+      if (!dx && !dy) return;
+      var s = network.getScale() || 1;
+      var p = network.getViewPosition();
+      network.moveTo({ position: { x: p.x + dx / s, y: p.y + dy / s }, animation: false });
+    }, { capture: true, passive: false });
+
+    /*  Safari reports a trackpad pinch as gesture events (event.scale is
+        cumulative since gesturestart), not as ctrl+wheel. preventDefault
+        stops the page itself from zooming. */
+    ["gesturestart", "gesturechange", "gestureend"].forEach(function (type) {
+      el.addEventListener(type, function (e) {
+        e.preventDefault();
+        if (!network) return;
+        if (type === "gesturestart") { _gestureStartScale = network.getScale() || 1; return; }
+        if (type === "gesturechange" && e.scale > 0) {
+          var r = el.getBoundingClientRect();
+          var px = typeof e.clientX === "number" ? e.clientX - r.left : el.clientWidth / 2;
+          var py = typeof e.clientY === "number" ? e.clientY - r.top : el.clientHeight / 2;
+          setViewScale(_gestureStartScale * e.scale, px, py);
+        }
+      }, { passive: false });
+    });
+  }
+
   function initNetwork() {
     var container = document.getElementById("network");
     if (network) {
@@ -3962,6 +4070,15 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       network = null;
     }
     network = new vis.Network(container, { nodes: nodes, edges: edges }, buildOptions());
+
+    bindViewInput();
+    /*  vis's touch pinch zooms up to 10 and down to 1e-5; hold it to our
+        limits. Animated fits and moves are clamped when they finish. */
+    network.on("zoom", function (params) {
+      clampViewScale(params && params.pointer ? params.pointer.x : null,
+                     params && params.pointer ? params.pointer.y : null);
+    });
+    network.on("animationFinished", function () { clampViewScale(); });
 
     nodes.on("*", updateEmptyHint);
     edges.on("*", updateEmptyHint);
@@ -5048,7 +5165,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     autoLayout();
 
     if (filename) lastFilename = filename;
-    setTimeout(function () { if (network) network.fit(); }, 30);
+    setTimeout(function () { fitView(); }, 30);
     markSaved();   /* a freshly-loaded graph is "clean" */
     var cut = parsed.truncated
       ? " · " + parsed.truncated + " over-long label" + (parsed.truncated === 1 ? "" : "s")
@@ -5170,7 +5287,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         && (e.key === "f" || e.key === "F")) {
       if (!network) return;
       e.preventDefault();
-      network.fit({ animation: { duration: 220, easingFunction: "easeOutQuint" } });
+      fitView({ animation: { duration: 220, easingFunction: "easeOutQuint" } });
       return;
     }
 
@@ -5754,7 +5871,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     unpinAllNodes();
     autoLayout({ animate: true });
     setTimeout(function () {
-      if (network) network.fit({ animation: { duration: 220, easingFunction: "easeOutQuint" } });
+      if (network) fitView({ animation: { duration: 220, easingFunction: "easeOutQuint" } });
     }, LAYOUT_ANIM_MS + 30);
     flashStatus("Auto layout");
   }
@@ -5768,7 +5885,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     unpinAllNodes();
     clearAllBends();
     autoLayout();
-    setTimeout(function () { if (network) network.fit({ animation: { duration: 240 } }); }, 30);
+    setTimeout(function () { fitView({ animation: { duration: 240 } }); }, 30);
     flashStatus("Direction: " + (layoutDirection === "RL" ? "right-to-left (←)" : "left-to-right (→)"));
   }
 
