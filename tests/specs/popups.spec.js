@@ -295,3 +295,48 @@ test.describe("popups open at their anchor and stay inside the canvas (#20)", ()
     expect(Math.abs(r.t - (b.y + b.height + 6))).toBeLessThan(2);
   });
 });
+
+test.describe("opening one popup closes the others (#21)", () => {
+  const openPicker = async (app) => {
+    const p = await nodePagePos(app, "a");
+    await app.mouse.click(p.x, p.y, { button: "right" });
+    await expect(app.locator("#color-picker")).toBeVisible();
+  };
+  const blur = (app) => app.evaluate(() => document.activeElement && document.activeElement.blur());
+
+  test("colour picker, then E", async ({ app }) => {
+    await setup(app);
+    await openPicker(app);
+    await app.keyboard.press("e");
+    await expect(app.locator("#note-editor")).toBeVisible();
+    await expect(app.locator("#color-picker")).toBeHidden();
+  });
+
+  test("colour picker, then R", async ({ app }) => {
+    await setup(app);
+    await openPicker(app);
+    await app.keyboard.press("r");
+    await expect(app.locator("#inline-editor")).toBeFocused();
+    await expect(app.locator("#color-picker")).toBeHidden();
+  });
+
+  test("export panel, then E", async ({ app }) => {
+    await setup(app);
+    await app.click("#btn-export");
+    await expect(app.locator("#export-panel")).toBeVisible();
+    await blur(app);
+    await app.keyboard.press("e");
+    await expect(app.locator("#note-editor")).toBeVisible();
+    await expect(app.locator("#export-panel")).toBeHidden();
+  });
+
+  test("note editor, then Export from the keyboard", async ({ app }) => {
+    await setup(app);
+    await app.keyboard.press("e");
+    await expect(app.locator("#note-editor textarea")).toBeFocused();
+    await app.focus("#btn-export");
+    await app.keyboard.press("Enter");
+    await expect(app.locator("#export-panel")).toBeVisible();
+    await expect(app.locator("#note-editor")).toBeHidden();
+  });
+});

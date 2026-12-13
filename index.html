@@ -1333,6 +1333,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     try { network.storePositions(); } catch (e) {}
     n = nodes.get(nodeId);
     if (!n) return;   /* committing an empty NEW node above deleted it */
+    closePopupsExcept(null);
 
     inlineEditorTarget = { type: "node", id: nodeId };
     inlineEditorIsNew = !!opts.isNew;
@@ -1364,6 +1365,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     if (inlineEditorTarget) commitInlineEditor();
     try { network.storePositions(); } catch (err) {}
     e = edges.get(edgeId);
+    if (!e) return;
+    closePopupsExcept(null);
 
     inlineEditorTarget = { type: "edge", id: edgeId };
     inlineEditorIsNew = false;
@@ -1984,6 +1987,15 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     if (el && a && a !== document.body && el.contains(a)) a.blur();
   }
 
+  /*  Only one popup at a time: opening one (often from the keyboard, where
+      no outside click closes the others) hides the rest. `keep` is the popup
+      being opened, or null when the inline label editor opens. */
+  function closePopupsExcept(keep) {
+    if (colorPicker && keep !== colorPicker) hideColorPicker();
+    if (noteEditor && keep !== noteEditor) hideNoteEditor();
+    if (exportPanel && keep !== exportPanel) hideExportPanel();
+  }
+
   function positionPopupAt(el, clientX, clientY, opts) {
     opts = opts || {};
     var offset = opts.offset || 0;
@@ -2104,6 +2116,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   function showColorPicker(nodeId, clientX, clientY) {
     var cp = ensureColorPicker();
     if (!cp) return;
+    closePopupsExcept(cp);
     colorPickerNodeId = nodeId;
     /* Reveal first so we can measure. */
     cp.classList.remove("hidden");
@@ -2213,6 +2226,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     if (!ed) return;
     var n = nodes.get(nodeId);
     if (!n) return;
+    closePopupsExcept(ed);
     noteEditorNodeId = nodeId;
     var ta = ed.querySelector("textarea");
     ta.value = typeof n._note === "string" ? n._note : "";
@@ -3799,6 +3813,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   function showExportPanel() {
     var el = ensureExportPanel();
     if (!el) return;
+    closePopupsExcept(el);
     var pref = exportThemePref();
     el.querySelectorAll('input[name="export-theme"]').forEach(function (r) { r.checked = (r.value === pref); });
     el.classList.remove("hidden");
