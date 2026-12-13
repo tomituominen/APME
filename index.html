@@ -641,8 +641,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   function markSaved() {
     try { lastSavedSignature = exportMermaid(); } catch (e) { lastSavedSignature = null; }
   }
+  /*  An empty canvas is clean only if it was empty at the last save / open /
+      new (the signature then is the empty export). Emptying a loaded or
+      edited map is an unsaved change like any other. */
   function hasUnsavedChanges() {
-    if (nodes.length === 0 && edges.length === 0) return false;
     try { return exportMermaid() !== lastSavedSignature; } catch (e) { return true; }
   }
 
@@ -658,9 +660,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
        curve change) and flushed when the tab is hidden/closed, so at most a
        second of work is ever at risk.
      - A draft is kept ONLY while the graph differs from the last Save/Open/New
-       baseline (reusing lastSavedSignature); the moment it matches (or the
-       canvas empties), the draft is removed, so a stale draft can never shadow
-       a saved file.
+       baseline (reusing lastSavedSignature); once it matches, the next write
+       removes the draft, so a stale draft can never shadow a saved file. An
+       emptied map keeps its last draft (the map before the delete).
      - Every tab keeps its own draft (AUTOSAVE_PREFIX + tab id), so one tab
        can never delete or overwrite another's. The tab id lives in
        sessionStorage, so a reloaded or session-restored tab keeps it.
@@ -727,7 +729,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     try {
       var key = myDraftKey();
       if (nodes.length === 0 && edges.length === 0) {
-        localStorage.removeItem(key);          /* nothing to recover */
+        /*  Nothing to recover from an empty canvas. If emptying it was an
+            unsaved change, keep the last draft (the map before the delete);
+            otherwise drop it. */
+        if (!hasUnsavedChanges()) localStorage.removeItem(key);
       } else {
         var md = exportMermaid();
         if (md === lastSavedSignature) {

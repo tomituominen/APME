@@ -165,3 +165,32 @@ test("saving drops the draft straight away (#14)", async ({ app }) => {
   await Promise.all([app.waitForEvent("download"), app.locator("#btn-save").click()]);
   expect(await draft(app)).toBeNull();
 });
+
+test("emptying a map counts as unsaved and keeps its draft (#25)", async ({ app }) => {
+  await makeDirtyDraft(app, "BEFORE-DELETE");
+  await app.evaluate(() => {
+    const A = window.__apme;
+    A.edges.remove(A.edges.getIds());
+    A.nodes.remove(A.nodes.getIds());
+    A.flushAutosave();
+  });
+  expect(await app.evaluate(() => window.__apme.hasUnsavedChanges())).toBe(true);
+  expect((await draft(app)).mermaid).toContain("BEFORE-DELETE");
+
+  // A loaded, never-edited map emptied: also unsaved.
+  await loadMermaid(app, GRAPH, "clean.md");
+  await app.evaluate(() => {
+    window.__apme.edges.remove(window.__apme.edges.getIds());
+    window.__apme.nodes.remove(window.__apme.nodes.getIds());
+  });
+  expect(await app.evaluate(() => window.__apme.hasUnsavedChanges())).toBe(true);
+});
+
+test("a fresh canvas stays clean after adding and deleting a node (#25)", async ({ app }) => {
+  await app.keyboard.press("n");
+  await typeLabel(app, "Temp");
+  expect(await app.evaluate(() => window.__apme.hasUnsavedChanges())).toBe(true);
+  await app.evaluate(() => { window.__apme.nodes.remove(window.__apme.nodes.getIds()); window.__apme.flushAutosave(); });
+  expect(await app.evaluate(() => window.__apme.hasUnsavedChanges())).toBe(false);
+  expect(await draft(app)).toBeNull();
+});
