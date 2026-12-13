@@ -350,7 +350,7 @@ test.describe("connect mode (C) ends cleanly (#22)", () => {
     await connecting(app).toHaveClass(/adding-edge/);
     await app.keyboard.press("Delete");
     await connecting(app).not.toHaveClass(/adding-edge/);
-    await expect(app.locator("#status")).not.toContainText("Click a target");
+    await expect(app.locator("#status")).not.toContainText("Connect from");
   });
 
   test("when the source is removed by undo", async ({ app }) => {

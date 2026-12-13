@@ -33,7 +33,8 @@ const HOOK = `
       viewSize: viewSize,
       undo: undo,
       redo: redo,
-      checkpoint: checkpoint
+      checkpoint: checkpoint,
+      connectTarget: function () { return edgeAddTarget; }
     };`;
 
 let patchedHtml = null;

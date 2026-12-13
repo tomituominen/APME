@@ -78,7 +78,7 @@ flowchart RL
 | **N**           | New free-floating node                          |
 | **Tab**         | Chain a new node off the selected one (Shift+Tab reverses the edge) |
 | **Enter**       | Sibling: new node sharing parents               |
-| **C**           | Connect, then click a target node to draw an edge |
+| **C**           | Connect: click a target node, or use **← ↑ → ↓** to highlight one and **Enter** to draw the edge (**Esc** cancels) |
 | **E**           | Add / edit the note on the selected node        |
 | **← ↑ → ↓**     | Move the selection to the nearest node          |
 | **R**           | Rename selected node                            |
@@ -86,10 +86,12 @@ flowchart RL
 | **D**           | Flip layout direction (LR ↔ RL)                 |
 | **A**           | Auto layout: un-pin everything, reflow, and fit |
 | **F**           | Fit the whole graph to the viewport             |
+| **X**           | Export: open the Export panel                   |
+| **⌘/Ctrl+O**    | Open a file                                     |
 | **⌘/Ctrl+S**    | Save (hold **Shift** for Save As)               |
 | **⌘/Ctrl+Z**    | Undo (one step per action, last 100 steps)      |
 | **⌘/Ctrl+Shift+Z** / **Ctrl+Y** | Redo                           |
-| **Esc**         | Cancel any inline editor or gesture             |
+| **Esc**         | Cancel any inline editor, popup or gesture; otherwise deselect |
 
 Undo covers every edit, one step per action: a new node together with its
 label, a whole drag, a delete with everything it cascaded to. Selecting,

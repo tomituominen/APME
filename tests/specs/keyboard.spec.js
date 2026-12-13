@@ -1,0 +1,287 @@
+// Keyboard-only shortcuts: Open, Export, deselect and connect mode.
+const { test, expect, loadMermaid, nodeIdByLabel, nodePagePos, onDialog } = require("../helpers/app");
+
+const GRAPH = [
+  "flowchart RL",
+  '%% APM-DATA: {"v":1,"dir":"RL","master":"m","pos":{"m":[0,0],"a":[-500,0],"b":[-1000,0]}}',
+  '  m(("Root"))',
+  '  a["A"]',
+  '  b["B"]',
+  "  m --- a",
+  "  a --- b",
+].join("\n");
+
+/** Load GRAPH, select the node labelled `label`, leave focus on the page. */
+async function setup(app, label = "A") {
+  await loadMermaid(app, GRAPH);
+  await app.waitForTimeout(100);
+  await app.evaluate(() => window.__apme.markSaved());
+  const id = await nodeIdByLabel(app, label);
+  await app.evaluate((i) => {
+    window.__apme.network.selectNodes([i]);
+    if (document.activeElement) document.activeElement.blur();
+  }, id);
+  return id;
+}
+
+/** Record whether the page-level handler preventDefault()ed each keydown. */
+async function trackPrevented(app) {
+  await app.evaluate(() => {
+    window.__prevented = [];
+    window.addEventListener("keydown", (e) => window.__prevented.push([e.key, e.defaultPrevented]));
+  });
+}
+const prevented = (app, key) =>
+  app.evaluate((k) => (window.__prevented.filter((p) => p[0] === k).pop() || [])[1], key);
+
+const selected = (app) => app.evaluate(() => {
+  const s = window.__apme.network.getSelection();
+  return { nodes: s.nodes.length, edges: s.edges.length };
+});
+const edgeCount = (app) => app.evaluate(() => window.__apme.edges.length);
+const nodeCount = (app) => app.evaluate(() => window.__apme.nodes.length);
+const target = (app) => app.evaluate(() => window.__apme.connectTarget());
+const connecting = (app) => expect(app.locator("#network"));
+
+test.describe("Open, Export and Escape shortcuts (#43)", () => {
+  test("Cmd/Ctrl+O opens the file picker", async ({ app }) => {
+    await setup(app);
+    await trackPrevented(app);
+    await Promise.all([app.waitForEvent("filechooser"), app.keyboard.press("ControlOrMeta+o")]);
+    expect(await prevented(app, "o")).toBe(true);
+  });
+
+  test("Cmd/Ctrl+O asks before discarding unsaved changes", async ({ app }) => {
+    const id = await setup(app);
+    await app.evaluate((i) => window.__apme.nodes.update({ id: i, label: "EDITED" }), id);
+    const asked = [];
+    onDialog(app, (d) => { asked.push(d.message()); return d.dismiss(); });
+    let picked = false;
+    app.on("filechooser", () => { picked = true; });
+    await app.keyboard.press("ControlOrMeta+o");
+    await app.waitForTimeout(200);
+    expect(asked).toEqual(["Discard your unsaved changes and open another file?"]);
+    expect(picked).toBe(false);
+  });
+
+  test("Cmd/Ctrl+O in the label editor commits the label, then opens", async ({ app }) => {
+    const id = await setup(app);
+    await app.keyboard.press("r");
+    await expect(app.locator("#inline-editor")).toBeFocused();
+    await app.keyboard.type("Renamed");
+    // The commit makes the document dirty, so the unsaved-changes prompt appears; accept it.
+    onDialog(app, (d) => d.accept());
+    await Promise.all([app.waitForEvent("filechooser"), app.keyboard.press("ControlOrMeta+o")]);
+    expect(await app.evaluate((i) => window.__apme.nodes.get(i).label, id)).toBe("Renamed");
+    await expect(app.locator("#inline-editor")).toBeHidden();
+  });
+
+  test("X opens the Export panel", async ({ app }) => {
+    await setup(app);
+    await trackPrevented(app);
+    await app.keyboard.press("x");
+    await expect(app.locator("#export-panel")).toBeVisible();
+    await expect(app.locator("#export-panel .ep-download")).toBeFocused();
+    expect(await prevented(app, "x")).toBe(true);
+  });
+
+  test("guard: X types normally in the label editor", async ({ app }) => {
+    const id = await setup(app);
+    await app.keyboard.press("r");
+    await expect(app.locator("#inline-editor")).toBeFocused();
+    await app.keyboard.type("Xray");
+    await app.keyboard.press("Enter");
+    expect(await app.evaluate((i) => window.__apme.nodes.get(i).label, id)).toBe("Xray");
+    await expect(app.locator("#export-panel")).toBeHidden();
+  });
+
+  test("Escape clears the node selection", async ({ app }) => {
+    await setup(app);
+    expect((await selected(app)).nodes).toBe(1);
+    await trackPrevented(app);
+    await app.keyboard.press("Escape");
+    expect(await selected(app)).toEqual({ nodes: 0, edges: 0 });
+    expect(await prevented(app, "Escape")).toBe(true);
+  });
+
+  test("Escape clears a selected line", async ({ app }) => {
+    await setup(app);
+    await app.evaluate(() => {
+      const e = window.__apme.edges.get()[0];
+      window.__apme.network.setSelection({ nodes: [], edges: [e.id] });
+    });
+    expect((await selected(app)).edges).toBe(1);
+    await app.keyboard.press("Escape");
+    expect(await selected(app)).toEqual({ nodes: 0, edges: 0 });
+  });
+
+  test("guard: Escape with nothing selected does nothing harmful", async ({ app }) => {
+    await setup(app);
+    await app.keyboard.press("Escape");
+    await app.keyboard.press("Escape");
+    expect(await nodeCount(app)).toBe(3);
+  });
+
+  test("Escape closes the Export panel without deselecting", async ({ app }) => {
+    await setup(app);
+    await app.keyboard.press("x");
+    await expect(app.locator("#export-panel")).toBeVisible();
+    await app.keyboard.press("Escape");
+    await expect(app.locator("#export-panel")).toBeHidden();
+    expect((await selected(app)).nodes).toBe(1);
+    await app.keyboard.press("Escape");
+    expect((await selected(app)).nodes).toBe(0);
+  });
+
+  test("guard: Escape closes the note editor without deselecting", async ({ app }) => {
+    await setup(app);
+    await app.keyboard.press("e");
+    await expect(app.locator("#note-editor")).toBeVisible();
+    await app.keyboard.press("Escape");
+    await expect(app.locator("#note-editor")).toBeHidden();
+    expect((await selected(app)).nodes).toBe(1);
+  });
+
+  test("guard: Escape closes the label editor without deselecting", async ({ app }) => {
+    await setup(app);
+    await app.keyboard.press("r");
+    await expect(app.locator("#inline-editor")).toBeFocused();
+    await app.keyboard.press("Escape");
+    await expect(app.locator("#inline-editor")).toBeHidden();
+    expect((await selected(app)).nodes).toBe(1);
+  });
+
+  test("guard: Escape closes the colour picker without deselecting", async ({ app }) => {
+    const id = await setup(app);
+    const p = await nodePagePos(app, id);
+    await app.mouse.click(p.x, p.y, { button: "right" });
+    await expect(app.locator("#color-picker")).toBeVisible();
+    await app.keyboard.press("Escape");
+    await expect(app.locator("#color-picker")).toBeHidden();
+    expect((await selected(app)).nodes).toBe(1);
+  });
+
+  test("Escape cancels connect mode without deselecting the source", async ({ app }) => {
+    await setup(app);
+    await app.keyboard.press("c");
+    await connecting(app).toHaveClass(/adding-edge/);
+    await app.keyboard.press("Escape");
+    await connecting(app).not.toHaveClass(/adding-edge/);
+    expect((await selected(app)).nodes).toBe(1);
+    await app.keyboard.press("Escape");
+    expect((await selected(app)).nodes).toBe(0);
+  });
+});
+
+test.describe("Connect mode keyboard flow (#41)", () => {
+  test("arrows pick a target and Enter draws exactly one edge", async ({ app }) => {
+    const b = await setup(app, "B");
+    const a = await nodeIdByLabel(app, "A");
+    const before = await edgeCount(app);
+    await app.keyboard.press("c");
+    await connecting(app).toHaveClass(/adding-edge/);
+    expect(await target(app)).toBeNull();
+    await app.keyboard.press("ArrowRight");     // RL layout: A lies right of B
+    expect(await target(app)).toBe(a);
+    await expect(app.locator("#status")).toContainText("Enter");
+    await app.keyboard.press("Enter");
+    await connecting(app).not.toHaveClass(/adding-edge/);
+    expect(await target(app)).toBeNull();
+    expect(await nodeCount(app)).toBe(3);
+    expect(await edgeCount(app)).toBe(before + 1);
+    const added = await app.evaluate(([x, y]) =>
+      window.__apme.edges.get().filter((e) => e.from === x && e.to === y).length, [b, a]);
+    expect(added).toBe(1);
+  });
+
+  test("Enter with no target creates no node and stays in connect mode", async ({ app }) => {
+    await setup(app);
+    await app.keyboard.press("c");
+    await app.keyboard.press("Enter");
+    expect(await nodeCount(app)).toBe(3);
+    expect(await edgeCount(app)).toBe(2);
+    await connecting(app).toHaveClass(/adding-edge/);
+    await expect(app.locator("#status")).toContainText("arrow keys");
+  });
+
+  test("the status text mentions the keys", async ({ app }) => {
+    await setup(app);
+    await app.keyboard.press("c");
+    await expect(app.locator("#status")).toContainText("arrow keys and Enter");
+  });
+
+  test("stepping back onto the source clears the target", async ({ app }) => {
+    await setup(app);
+    await app.keyboard.press("c");
+    await app.keyboard.press("ArrowLeft");
+    expect(await target(app)).not.toBeNull();
+    await app.keyboard.press("ArrowRight");
+    expect(await target(app)).toBeNull();
+    await app.keyboard.press("Enter");
+    expect(await edgeCount(app)).toBe(2);
+    await connecting(app).toHaveClass(/adding-edge/);
+  });
+
+  test("the real selection stays on the source while picking", async ({ app }) => {
+    const a = await setup(app, "A");
+    await app.keyboard.press("c");
+    await app.keyboard.press("ArrowLeft");
+    expect(await app.evaluate(() => window.__apme.network.getSelectedNodes())).toEqual([a]);
+  });
+
+  test("the highlight clears on Escape", async ({ app }) => {
+    await setup(app);
+    await app.keyboard.press("c");
+    await app.keyboard.press("ArrowLeft");
+    expect(await target(app)).not.toBeNull();
+    await app.keyboard.press("Escape");
+    expect(await target(app)).toBeNull();
+    await connecting(app).not.toHaveClass(/adding-edge/);
+  });
+
+  test("the highlight clears on clicking empty canvas", async ({ app }) => {
+    await setup(app);
+    await app.keyboard.press("c");
+    await app.keyboard.press("ArrowLeft");
+    expect(await target(app)).not.toBeNull();
+    const box = await app.locator("#network").boundingBox();
+    await app.mouse.click(box.x + box.width / 2, box.y + box.height - 20);
+    expect(await target(app)).toBeNull();
+    await connecting(app).not.toHaveClass(/adding-edge/);
+    expect(await edgeCount(app)).toBe(2);
+  });
+
+  test("the highlight is cleared when the source is deleted", async ({ app }) => {
+    await setup(app);
+    await app.keyboard.press("c");
+    await app.keyboard.press("ArrowLeft");
+    await app.keyboard.press("Delete");
+    expect(await target(app)).toBeNull();
+    await connecting(app).not.toHaveClass(/adding-edge/);
+  });
+
+  test("the target is drawn as a ring on the canvas", async ({ app }) => {
+    await setup(app);
+    const b = await nodeIdByLabel(app, "B");
+    const ring = async () => {
+      const p = await nodePagePos(app, b);
+      return app.evaluate(({ x, y }) => {
+        // Count amber pixels around the node in the network canvas.
+        const c = document.querySelector("#network canvas");
+        const r = c.getBoundingClientRect();
+        const sx = c.width / r.width, sy = c.height / r.height;
+        const d = c.getContext("2d").getImageData(
+          Math.max(0, Math.floor((x - 120 - r.left) * sx)), Math.max(0, Math.floor((y - 60 - r.top) * sy)),
+          Math.floor(240 * sx), Math.floor(120 * sy)).data;
+        let n = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i] > 220 && d[i + 1] > 140 && d[i + 1] < 210 && d[i + 2] < 90) n++;
+        return n;
+      }, p);
+    };
+    const none = await ring();
+    await app.keyboard.press("c");
+    await app.keyboard.press("ArrowLeft");
+    await app.waitForTimeout(150);
+    expect(await ring()).toBeGreaterThan(none + 50);
+  });
+});

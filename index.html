@@ -1059,12 +1059,17 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
   /*  Connect mode: the source node armed by pressing C (see Section 2). */
   var edgeAddSource = null;
+  /*  Keyboard target in connect mode: the node the arrow keys have moved to,
+      or null until one is picked. Enter connects to it. It is a highlight
+      only (drawConnectTarget); the real selection stays on the source. */
+  var edgeAddTarget = null;
 
   /* ===========================================================================
      SECTION 2 · EDGE-ADD GESTURE (press C)
      A two-step "connect" mode: pressing C arms a source node, then the next
      click on a different node draws the edge. Esc, an empty click, deleting
-     the source, or opening an editor or popup cancels.
+     the source, or opening an editor or popup cancels. From the keyboard the
+     arrow keys move a target highlight and Enter connects to it.
      =========================================================================== */
 
   function startEdgeAdd(sourceId) {
@@ -1072,7 +1077,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     edgeAddSource = sourceId;
     var src = nodes.get(sourceId);
     var label = (src && src.label) ? src.label : sourceId;
-    flashStatus("Click a target node to connect from: " + label + "  (Esc to cancel)", { persist: true });
+    edgeAddTarget = null;
+    flashStatus("Connect from " + label + ": click a target, or use the arrow keys and Enter (Esc to cancel)", { persist: true });
     var nc = document.getElementById("network");
     if (nc) nc.classList.add("adding-edge");
   }
@@ -1080,9 +1086,34 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   function cancelEdgeAdd(reason) {
     if (!edgeAddSource) return;
     edgeAddSource = null;
+    var hadTarget = edgeAddTarget !== null;
+    edgeAddTarget = null;
+    if (hadTarget && network) { try { network.redraw(); } catch (e) {} }
     var nc = document.getElementById("network");
     if (nc) nc.classList.remove("adding-edge");
     if (reason) flashStatus(reason); else clearStatus();
+  }
+
+  /*  Arrow key in connect mode: move the target highlight one node in that
+      direction, starting from the source and then from the current target
+      (same directional pick as the selection arrows). Stepping back onto the
+      source clears the target, since a node can't connect to itself. */
+  function moveEdgeTarget(direction) {
+    if (!edgeAddSource || !network) return;
+    var from = edgeAddTarget && nodes.get(edgeAddTarget) ? edgeAddTarget : edgeAddSource;
+    var picked = pickInDirection(from, direction);
+    if (!picked) return;
+    edgeAddTarget = picked.id === edgeAddSource ? null : picked.id;
+    var src = nodes.get(edgeAddSource);
+    var srcLabel = (src && src.label) ? src.label : edgeAddSource;
+    if (edgeAddTarget) {
+      var t = nodes.get(edgeAddTarget);
+      flashStatus("Connect " + srcLabel + " to " + ((t && t.label) ? t.label : edgeAddTarget) +
+                  ": Enter to connect, arrow keys to change, Esc to cancel", { persist: true });
+    } else {
+      flashStatus("Connect from " + srcLabel + ": choose a target with the arrow keys (Esc to cancel)", { persist: true });
+    }
+    try { network.redraw(); } catch (e) {}
   }
 
   function completeEdgeAdd(targetId) {
@@ -1486,6 +1517,12 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       e.stopPropagation();
       commitInlineEditor();
       saveMermaid({ saveAs: e.shiftKey });
+    } else if ((e.key === "o" || e.key === "O") && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+      /* Same as Save above: commit the label, then open. */
+      e.preventDefault();
+      e.stopPropagation();
+      commitInlineEditor();
+      openGraph();
     } else if (e.key === "Enter") {
       e.preventDefault();
       e.stopPropagation();
@@ -1671,32 +1708,14 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   /*  (Earlier versions used a parent/child neighbour heuristic here;
       replaced by previous-selection history; see prevSelectedNode.) */
 
-  function navigateSelection(direction) {
-    if (!network) return;
+  /*  The node nearest `currentId` in `direction` (cone first, then the whole
+      half-plane), or null. Shared by the selection arrows and connect mode. */
+  function pickInDirection(currentId, direction) {
+    if (!network) return null;
     try { network.storePositions(); } catch (e) {}
     var all = nodes.get();
-    if (all.length === 0) return;
-
-    var sel = network.getSelection();
-    var currentId = sel && sel.nodes.length > 0 ? sel.nodes[0] : null;
-
-    if (!currentId) {
-      var sorted = all.slice().sort(function (a, b) {
-        var ay = typeof a.y === "number" ? a.y : 0;
-        var by = typeof b.y === "number" ? b.y : 0;
-        if (Math.abs(ay - by) > 1) return ay - by;
-        return (typeof a.x === "number" ? a.x : 0) - (typeof b.x === "number" ? b.x : 0);
-      });
-      var firstId = sorted[0].id;
-      try { network.selectNodes([firstId], false); } catch (e) {}
-      trackSelection();
-      /*  Selection only: the viewport is intentionally left where it is so
-          arrow-key navigation moves the highlight, not the graph. */
-      return;
-    }
-
     var current = nodes.get(currentId);
-    if (!current) return;
+    if (!current) return null;
     var cx = typeof current.x === "number" ? current.x : 0;
     var cy = typeof current.y === "number" ? current.y : 0;
 
@@ -1731,7 +1750,34 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       return best;
     }
 
-    var target = pick(true) || pick(false);
+    return pick(true) || pick(false);
+  }
+
+  function navigateSelection(direction) {
+    if (!network) return;
+    try { network.storePositions(); } catch (e) {}
+    var all = nodes.get();
+    if (all.length === 0) return;
+
+    var sel = network.getSelection();
+    var currentId = sel && sel.nodes.length > 0 ? sel.nodes[0] : null;
+
+    if (!currentId) {
+      var sorted = all.slice().sort(function (a, b) {
+        var ay = typeof a.y === "number" ? a.y : 0;
+        var by = typeof b.y === "number" ? b.y : 0;
+        if (Math.abs(ay - by) > 1) return ay - by;
+        return (typeof a.x === "number" ? a.x : 0) - (typeof b.x === "number" ? b.x : 0);
+      });
+      var firstId = sorted[0].id;
+      try { network.selectNodes([firstId], false); } catch (e) {}
+      trackSelection();
+      /*  Selection only: the viewport is intentionally left where it is so
+          arrow-key navigation moves the highlight, not the graph. */
+      return;
+    }
+
+    var target = pickInDirection(currentId, direction);
     if (!target) return;
 
     try { network.selectNodes([target.id], false); } catch (e) {}
@@ -3404,6 +3450,30 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     scheduleRingFrame();
   }
 
+  /*  Connect mode: a steady dashed amber ring on the keyboard target, so it
+      reads differently from the breathing white selection ring on the
+      source. Drawn in afterDrawing like the ring. */
+  function drawConnectTarget(ctx) {
+    if (!ctx || !network || !edgeAddTarget) return;
+    var n = nodes.get(edgeAddTarget);
+    var g = visNodeGeometry(edgeAddTarget);
+    if (!n || !g) return;
+    var scale = 1;
+    try { scale = network.getScale() || 1; } catch (e) {}
+    if (!(scale > 0)) scale = 1;
+    ctx.save();
+    ctx.strokeStyle = "#ffb020";
+    ctx.shadowColor = "#ffb020";
+    ctx.shadowBlur = 14 / scale;
+    ctx.lineWidth = 4 / scale;
+    ctx.setLineDash([10 / scale, 6 / scale]);
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    traceNodeOutline(ctx, n, g, 8);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   /*  Render an edge label box (background + outlined text, word-wrapped to
       EDGE_LABEL_MAX_WIDTH) centred on (cx, cy). Mirrors the styling used by
       vis-network's straight-edge labels so a single graph looks uniform. */
@@ -4111,6 +4181,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       drawNodeShinePass(ctx);
       drawNoteGlows(ctx);
       drawSelectionRing(ctx);
+      drawConnectTarget(ctx);
       drawAllEdgeLabels(ctx);
       if (_exportTheme) drawNoteBadges(ctx);   /* numbered badges, image export only */
       if (inlineEditor && inlineEditorTarget) positionInlineEditor();
@@ -5196,8 +5267,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
   /* ===========================================================================
      SECTION 14 · KEYBOARD HANDLING
-     The global keydown router. Maps every shortcut (N/Tab/Enter/C/E/R/Del/
-     D/A/F/arrows/Esc) to the relevant action, while deferring to inline
+     The global keydown router. Maps every shortcut (N/Tab/Enter/C/E/R/X/Del/
+     D/A/F/arrows/Esc/Cmd+O) to the relevant action, while deferring to inline
      editors when one has focus.
      =========================================================================== */
 
@@ -5209,6 +5280,15 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     if ((e.key === "s" || e.key === "S") && (e.metaKey || e.ctrlKey) && !e.altKey) {
       e.preventDefault();
       saveMermaid({ saveAs: e.shiftKey });
+      return;
+    }
+
+    /*  Cmd/Ctrl+O → Open, like the Open button (including its unsaved-changes
+        prompt). preventDefault keeps the browser's own Open dialog away. Not
+        with Shift, which browsers use for other things. */
+    if ((e.key === "o" || e.key === "O") && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      openGraph();
       return;
     }
 
@@ -5351,10 +5431,45 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       return;
     }
 
+    /*  X (eXport): open the Export panel, like the Export button. A bare
+        letter like the other graph shortcuts, so it needs no modifier that a
+        browser might claim (Cmd/Ctrl+E and Cmd/Ctrl+Shift+E are search and
+        devtools shortcuts in some browsers). */
+    if (!typing && !onButton && !e.ctrlKey && !e.metaKey && !e.altKey
+        && (e.key === "x" || e.key === "X")) {
+      e.preventDefault();
+      showExportPanel();
+      return;
+    }
+
     /* Esc: cancel connect mode. */
     if (!typing && e.key === "Escape" && edgeAddSource) {
       e.preventDefault();
       cancelEdgeAdd("Connect cancelled.");
+      return;
+    }
+
+    /*  Esc: clear the node/line selection. Runs after everything else that
+        owns Escape: popups and editors stop the event before it gets here,
+        and connect mode returned above, so one press never does both. */
+    if (!typing && !onButton && e.key === "Escape" && !isImeKey(e) && network) {
+      var escSel = network.getSelection();
+      if (escSel && (escSel.nodes.length > 0 || escSel.edges.length > 0)) {
+        e.preventDefault();
+        try { network.unselectAll(); } catch (err) {}
+        trackSelection();
+        try { network.redraw(); } catch (err) {}
+      }
+      return;
+    }
+
+    /*  Connect mode: Enter connects to the highlighted target and must never
+        fall through to the sibling-node shortcut below (#41). With no target
+        picked yet it only reminds the user how to pick one. */
+    if (e.key === "Enter" && !typing && !onButton && edgeAddSource) {
+      e.preventDefault();
+      if (edgeAddTarget) completeEdgeAdd(edgeAddTarget);
+      else flashStatus("Choose a target with the arrow keys first (Esc to cancel)", { persist: true });
       return;
     }
 
@@ -5374,7 +5489,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       if (!network || nodes.length === 0) return;
       e.preventDefault();
       var dirMap = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
-      navigateSelection(dirMap[e.key]);
+      if (edgeAddSource) moveEdgeTarget(dirMap[e.key]);
+      else navigateSelection(dirMap[e.key]);
       return;
     }
 
@@ -5958,6 +6074,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     nodes.on("remove", function (event, props) {
       var gone = (props && props.items) || [];
       if (edgeAddSource != null && gone.indexOf(edgeAddSource) !== -1) cancelEdgeAdd();
+      else if (edgeAddTarget != null && gone.indexOf(edgeAddTarget) !== -1) edgeAddTarget = null;
       if (colorPickerNodeId != null && gone.indexOf(colorPickerNodeId) !== -1) hideColorPicker();
       if (noteEditorNodeId != null && gone.indexOf(noteEditorNodeId) !== -1) hideNoteEditor();
     });
