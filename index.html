@@ -3350,36 +3350,87 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     try { scale = network.getScale() || 1; } catch (e) {}
     if (!(scale > 0)) scale = 1;
     var O = NOTE_GLOW_OUTSET;
+    var tf = null;
+    try { tf = ctx.getTransform(); } catch (e) {}
+    /*  Only an un-rotated, positive-scale transform can use sprites. */
+    var spriteOk = !!(tf && tf.a > 0 && tf.b === 0 && tf.c === 0 && tf.d === tf.a);
+    var devScale = spriteOk ? tf.a : 1;
     nodes.forEach(function (n) {
       if (!n || typeof n._note !== "string" || n._note.length === 0) return;
       var g = visNodeGeometry(n.id);
       if (!g) return;
       var cx = g.x, cy = g.y;
 
-      ctx.save();
       /*  Clip to everything OUTSIDE the node body: a generous rect around
           the node, minus the body path, via the even-odd rule. The glow's
           blur then only shows in the surround, never over the node. */
       var ext = Math.max(g.width || 0, g.height || 0, 120) +
                 O + (NOTE_GLOW_BLUR + NOTE_GLOW_RING) / scale + 40;
-      ctx.beginPath();
-      ctx.rect(cx - ext, cy - ext, 2 * ext, 2 * ext);
-      traceNodeOutline(ctx, n, g, 0);
-      ctx.clip("evenodd");
-
       var glow = noteGlowColor(n);
-      ctx.strokeStyle = glow;
-      ctx.shadowColor = glow;
-      ctx.shadowBlur = NOTE_GLOW_BLUR / scale;
-      ctx.lineWidth = NOTE_GLOW_RING / scale;
-      ctx.lineJoin = "round";
-      for (var p = 0; p < NOTE_GLOW_PASSES; p++) {
-        ctx.beginPath();
-        traceNodeOutline(ctx, n, g, O);
-        ctx.stroke();
+
+      /*  A clipped, blurred stroke per noted node is very costly to
+          rasterise (about 1 ms each), and it was redone on every frame,
+          including the ~60 per second of the breathing selection ring, so
+          a map with many notes crawled while typing (#44). The glow looks
+          the same for every node of one shape, size and colour wherever it
+          sits, so paint it once into a small sprite and blit that. */
+      if (spriteOk) {
+        var bbOff = "";
+        if (n._db) {
+          var bb = nodeBBox(n.id);
+          if (!bb) return;
+          bbOff = [bb.left - cx, bb.right - cx, bb.top - cy, bb.bottom - cy].map(function (v) { return v.toFixed(2); }).join(",");
+        }
+        var key = [n._db ? "db" : n.shape === "circle" ? "c" : "b", (g.width || 0).toFixed(2), (g.height || 0).toFixed(2),
+                   (g.radius || 0).toFixed(2), bbOff, glow, scale.toFixed(4), devScale.toFixed(4)].join("|");
+        var sp = _glowSprites[key];
+        if (!sp) {
+          if (_glowSpriteCount >= GLOW_SPRITE_MAX) { _glowSprites = Object.create(null); _glowSpriteCount = 0; }
+          var px = Math.ceil(2 * ext * devScale);
+          var cv = document.createElement("canvas");
+          cv.width = px; cv.height = px;
+          var sctx = cv.getContext("2d");
+          if (sctx && px > 0 && px <= 4096) {
+            sctx.scale(devScale, devScale);
+            sctx.translate(ext - cx, ext - cy);
+            paintNoteGlow(sctx, n, g, ext, glow, scale);
+            sp = _glowSprites[key] = cv;
+            _glowSpriteCount++;
+          }
+        }
+        if (sp) {
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.drawImage(sp, tf.a * (cx - ext) + tf.e, tf.d * (cy - ext) + tf.f);
+          ctx.restore();
+          return;
+        }
       }
-      ctx.restore();
+      paintNoteGlow(ctx, n, g, ext, glow, scale);
     });
+  }
+
+  var _glowSprites = Object.create(null);
+  var _glowSpriteCount = 0;
+  var GLOW_SPRITE_MAX = 60;
+
+  function paintNoteGlow(ctx, n, g, ext, glow, scale) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(g.x - ext, g.y - ext, 2 * ext, 2 * ext);
+    traceNodeOutline(ctx, n, g, 0);
+    ctx.clip("evenodd");
+    ctx.strokeStyle = glow;
+    ctx.shadowColor = glow;
+    ctx.shadowBlur = NOTE_GLOW_BLUR / scale;
+    ctx.lineWidth = NOTE_GLOW_RING / scale;
+    ctx.lineJoin = "round";
+    for (var p = 0; p < NOTE_GLOW_PASSES; p++) {
+      ctx.beginPath();
+      traceNodeOutline(ctx, n, g, NOTE_GLOW_OUTSET);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   /* ===========================================================================
@@ -3406,11 +3457,31 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       drawSelectionRing). Coalesced via _ringRaf so we never queue two. */
   function scheduleRingFrame() {
     if (_ringRaf != null) return;
-    _ringRaf = requestAnimationFrame(function () {
-      _ringRaf = null;
-      try { network.redraw(); } catch (e) {}
-    });
+    /*  The ring needs a full canvas redraw per frame. On a big map that
+        costs tens of ms, so breathing at 60 fps starved the main thread
+        and made every keystroke queue behind a frame (#44). When frames
+        are slow, space them out (the synchronous part measured here is
+        only about a quarter of the real paint cost, hence the factor) so
+        the animation stays a minor share of the CPU; small maps still
+        breathe at full rate. */
+    var wait = _lastFrameMs > 3 ? Math.min(250, Math.round(_lastFrameMs * 8)) : 0;
+    var go = function () {
+      _ringRaf = requestAnimationFrame(function () {
+        _ringRaf = null;
+        try { network.redraw(); } catch (e) {}
+      });
+    };
+    if (wait > 0) {
+      /*  Hold the slot with a placeholder so a second call can't queue
+          another timer; selection clearing still cancels via _ringRaf. */
+      _ringRaf = -1;
+      setTimeout(function () { if (_ringRaf === -1) go(); }, wait);
+    } else {
+      go();
+    }
   }
+  var _lastFrameMs = 0;
+  var _frameStart = 0;
 
   function drawSelectionRing(ctx) {
     if (!ctx || !network) return;
@@ -3418,7 +3489,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     try { sel = network.getSelectedNodes() || []; } catch (e) { sel = []; }
     if (sel.length === 0) {
       /*  Nothing selected → let the breathing loop die so the CPU idles. */
-      if (_ringRaf != null) { cancelAnimationFrame(_ringRaf); _ringRaf = null; }
+      if (_ringRaf != null) { if (_ringRaf !== -1) cancelAnimationFrame(_ringRaf); _ringRaf = null; }
       return;
     }
     var scale = 1;
@@ -4160,6 +4231,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
           3) Bent edges        - curves go behind nodes
         Then vis-network draws straight edges + nodes on top of all this. */
     network.on("beforeDrawing", function (ctx) {
+      _frameStart = performance.now();
       if (_exportTheme) paintExportBackground(ctx); else drawDotGrid(ctx);
       if (!_exportTheme || _exportTheme.aura) drawMasterAura(ctx);
       drawBentEdges(ctx);
@@ -4185,6 +4257,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       drawAllEdgeLabels(ctx);
       if (_exportTheme) drawNoteBadges(ctx);   /* numbered badges, image export only */
       if (inlineEditor && inlineEditorTarget) positionInlineEditor();
+      _lastFrameMs = performance.now() - _frameStart;
     });
 
     /*  Dragging a node "pins" it; the auto-layout engine will then leave
@@ -5150,18 +5223,26 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     /*  Apply dotted line style. Match parsed edges to DataSet edges
         positionally (same from/to bucket, same index) so parallel
         edges don't bleed style into each other. */
+    /*  One pass over the DataSet builds "from|to" -> edge ids (insertion
+        order), so each parsed edge is an O(1) lookup instead of a full
+        edges.get({ filter }) scan (which made loading quadratic, #33).
+        Updates are batched into one edges.update. */
+    var bucketIds = Object.create(null);
+    edges.forEach(function (ed) {
+      var bk = ed.from + "|" + ed.to;
+      (bucketIds[bk] || (bucketIds[bk] = [])).push(ed.id);
+    });
+    var dottedUpdates = [];
     var bucketCounters = Object.create(null);
     parsed.edges.forEach(function (pe) {
       var key = pe.from + "|" + pe.to;
       var seenIdx = bucketCounters[key] || 0;
       bucketCounters[key] = seenIdx + 1;   /* count solid edges too */
       if (!pe.dotted) return;
-      var candidates = edges.get({ filter: function (ed) {
-        return ed.from === pe.from && ed.to === pe.to;
-      } });
-      var target = candidates[seenIdx];
-      if (target) edges.update({ id: target.id, dashes: DOTTED_PATTERN });
+      var tid = (bucketIds[key] || [])[seenIdx];
+      if (tid !== undefined) dottedUpdates.push({ id: tid, dashes: DOTTED_PATTERN });
     });
+    if (dottedUpdates.length > 0) edges.update(dottedUpdates);
 
     /*  Apply APM-DATA metadata: layout direction, positions (which also
         pin the affected nodes), per-edge bends, and per-node hover notes. */
@@ -5203,6 +5284,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
       if (meta.bends) {
         var bucketTrack = Object.create(null);
+        var bendUpdates = [];
         parsed.edges.forEach(function (pe) {
           var key = pe.from + "|" + pe.to;
           var idx = bucketTrack[key] || 0;
@@ -5212,18 +5294,16 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
           if (!Array.isArray(b) || b.length < 2) return;
           var u = Number(b[0]), v = Number(b[1]);
           if (!isFinite(u) || !isFinite(v)) return;
-          var candidates = edges.get({ filter: function (ed) {
-            return ed.from === pe.from && ed.to === pe.to;
-          } });
-          var target = candidates[idx];
-          if (target) {
-            edges.update({
-              id: target.id,
+          var tid = (bucketIds[pe.from + "|" + pe.to] || [])[idx];
+          if (tid !== undefined) {
+            bendUpdates.push({
+              id: tid,
               _bend: { u: clampBend(u), v: clampBend(v) },
               color: { color: TRANSPARENT, highlight: TRANSPARENT, hover: TRANSPARENT, inherit: false }
             });
           }
         });
+        if (bendUpdates.length > 0) edges.update(bendUpdates);
       }
     }
     if (pinIds.length > 0) {

@@ -1,0 +1,185 @@
+// Performance regressions on large maps (#33, #44, #45). Nothing here asserts
+// absolute milliseconds (CI machines vary a lot); each test counts work done
+// (calls, redraws, expensive canvas operations) or compares two timings of
+// the same machine.
+const { test, expect, loadMermaid, nodePagePos } = require("../helpers/app");
+
+/*  Deterministic generator: a tree of N nodes, optional extra random lines,
+    long labels, notes on every third node, and bends / dotted style on every
+    other line. Positions come in APM-DATA so no auto layout is needed. */
+function genMd(N, o) {
+  o = o || {};
+  var s = 7;
+  var rnd = function () { s = (s * 16807) % 2147483647; return s / 2147483647; };
+  var edges = [];
+  var i;
+  for (i = 1; i < N; i++) edges.push([Math.floor((i - 1) / 4), i]);
+  if (o.extra) for (i = 0; i < o.extra * N; i++) {
+    var a = Math.floor(rnd() * N), b = Math.floor(rnd() * N);
+    if (a !== b) edges.push([a, b]);
+  }
+  var lab = function (k) {
+    return o.long ? ("Node " + k + " " + "very long descriptive label words ".repeat(6)).trim() : "Node " + k;
+  };
+  var pos = {}, bends = {}, notes = {};
+  for (i = 0; i < N; i++) pos["n" + i] = [-(i % 30) * 400, Math.floor(i / 30) * 200];
+  if (o.notes) for (i = 1; i < N; i += 3) notes["n" + i] = "Note for node " + i + ". " + "More details here. ".repeat(5);
+  var bucket = {};
+  var lines = [];
+  edges.forEach(function (e, j) {
+    var key = "n" + e[0] + "|n" + e[1];
+    var idx = bucket[key] || 0;
+    bucket[key] = idx + 1;
+    if (o.bends && j % 2 === 0) bends[idx > 0 ? key + "|" + idx : key] = [0.2, 0.3];
+    lines.push("  n" + e[0] + (o.dotted && j % 2 === 1 ? " -.- " : " --- ") + "n" + e[1]);
+  });
+  var out = ["flowchart RL", "%% APM-DATA: " + JSON.stringify({ v: 1, dir: "RL", master: "n0", pos: pos, bends: bends, notes: notes })];
+  for (i = 0; i < N; i++) {
+    out.push("  n" + i + (i % 3 === 0 ? '["' + lab(i) + '"]' : '(("' + lab(i) + '"))'));
+  }
+  return "# Map\n\n```mermaid\n" + out.concat(lines).join("\n") + "\n```\n";
+}
+
+test.describe("#33 loading a map with bent or dotted lines", () => {
+  test("loading does not scan every line once per bent or dotted line", async ({ app }) => {
+    const md = genMd(300, { extra: 2, bends: true, dotted: true });
+    const r = await app.evaluate((text) => {
+      const A = window.__apme;
+      const origGet = A.edges.get, origUpdate = A.edges.update;
+      let filterScans = 0, updates = 0;
+      A.edges.get = function (opts) {
+        if (opts && typeof opts === "object" && typeof opts.filter === "function") filterScans++;
+        return origGet.apply(this, arguments);
+      };
+      A.edges.update = function () { updates++; return origUpdate.apply(this, arguments); };
+      A.loadMermaid(text, "x.md");
+      A.edges.get = origGet; A.edges.update = origUpdate;
+      const all = A.edges.get();
+      return {
+        filterScans, updates,
+        bent: all.filter((e) => e._bend).length,
+        dotted: all.filter((e) => A.edgeIsDotted(e)).length,
+        total: all.length
+      };
+    }, md);
+    /*  Before the fix: one filtered full scan (plus one update) per
+        bent or dotted line, i.e. hundreds each. */
+    expect(r.filterScans).toBeLessThanOrEqual(2);
+    expect(r.updates).toBeLessThanOrEqual(5);
+    /*  And the styling is still applied. */
+    expect(r.bent).toBeGreaterThan(r.total / 3);
+    expect(r.dotted).toBeGreaterThan(r.total / 3);
+  });
+
+  test("bent and dotted lines load about as fast as plain ones", async ({ app }) => {
+    const plain = genMd(400, { extra: 2 });
+    const styled = genMd(400, { extra: 2, bends: true, dotted: true });
+    const time = (text) => app.evaluate((t) => {
+      const best = [];
+      for (let k = 0; k < 3; k++) { const s = performance.now(); window.__apme.loadMermaid(t, "x.md"); best.push(performance.now() - s); }
+      return Math.min.apply(null, best);
+    }, text);
+    const tPlain = await time(plain);
+    const tStyled = await time(styled);
+    /*  Quadratic before (about 60x slower here at this size); generous
+        bound plus a floor so timer noise on tiny runs can't flake it. */
+    expect(tStyled).toBeLessThan(tPlain * 4 + 40);
+  });
+});
+
+/*  Count the blurred, evenodd-clipped note glow strokes painted: the
+    expensive canvas operation that made every frame of a map with many
+    notes cost about 100 ms (#44, #45). Installed once per page. */
+const SPY = () => {
+  window.__glowClips = 0;
+  const orig = CanvasRenderingContext2D.prototype.clip;
+  CanvasRenderingContext2D.prototype.clip = function (rule) {
+    if (rule === "evenodd") window.__glowClips++;
+    return orig.apply(this, arguments);
+  };
+};
+
+test.describe("#44 typing a label on a large map", () => {
+  test("a frame does not repaint every note glow from scratch", async ({ app }) => {
+    await loadMermaid(app, genMd(300, { long: true, notes: true, bends: true }));
+    await app.evaluate(SPY);
+    const r = await app.evaluate(() => {
+      const A = window.__apme;
+      const noted = A.nodes.get().filter((n) => n._note).length;
+      A.visRedrawNow();                 /* warm any cache */
+      window.__glowClips = 0;
+      for (let k = 0; k < 5; k++) A.visRedrawNow();
+      return { noted, clips: window.__glowClips };
+    });
+    expect(r.noted).toBeGreaterThan(50);
+    /*  Before: one clip per noted node per frame (5 * noted). */
+    expect(r.clips).toBeLessThan(r.noted);
+  });
+
+  test("note glows still draw around noted nodes", async ({ app }) => {
+    await loadMermaid(app, genMd(6, { notes: true }));
+    const r = await app.evaluate(() => {
+      const A = window.__apme;
+      A.network.moveTo({ scale: 1, position: { x: 0, y: 0 }, animation: false });
+      const id = A.nodes.get().filter((n) => n._note)[0].id;
+      const g = A.network.getPositions([id])[id];
+      const bb = A.network.getBoundingBox(id);
+      const cv = document.querySelector("#network canvas");
+      const ctx = cv.getContext("2d");
+      const k = cv.width / cv.clientWidth;
+      const d0 = A.network.canvasToDOM({ x: bb.left - 22, y: bb.top - 22 });
+      const d1 = A.network.canvasToDOM({ x: bb.right + 22, y: bb.bottom + 22 });
+      /*  Total brightness of a band of pixels around the node. */
+      const sample = () => {
+        A.visRedrawNow();
+        const x0 = Math.max(0, Math.round(d0.x * k)), y0 = Math.max(0, Math.round(d0.y * k));
+        const w = Math.round((d1.x - d0.x) * k), h = Math.round((d1.y - d0.y) * k);
+        const px = ctx.getImageData(x0, y0, w, h).data;
+        let sum = 0; for (let i = 0; i < px.length; i += 4) sum += px[i] + px[i + 1] + px[i + 2];
+        return sum;
+      };
+      const withGlow = sample();
+      A.nodes.update({ id: id, _note: "" });
+      const without = sample();
+      return { withGlow, without };
+    });
+    expect(r.withGlow).toBeGreaterThan(r.without * 1.01);
+  });
+
+  test("the breathing selection ring backs off when frames are slow", async ({ app }) => {
+    await loadMermaid(app, genMd(40, {}));
+    const draws = await app.evaluate(() => new Promise((done) => {
+      const A = window.__apme;
+      A.network.on("beforeDrawing", () => { const t = performance.now(); while (performance.now() - t < 10) { /* simulate a costly frame */ } });
+      let n = 0;
+      A.network.on("afterDrawing", () => n++);
+      A.network.selectNodes([A.nodes.getIds()[3]]);
+      A.visRedrawNow();
+      n = 0;
+      setTimeout(() => done(n), 1000);
+    }));
+    /*  Unthrottled, 10 ms frames loop at 50+ per second; throttled they
+        are spaced out to roughly 10 per second. */
+    expect(draws).toBeLessThan(25);
+  });
+});
+
+test.describe("#45 dragging a node on a large map", () => {
+  test("drag and release repaint note glows from a cache", async ({ app }) => {
+    await loadMermaid(app, genMd(300, { long: true, notes: true, bends: true }));
+    await app.evaluate(SPY);
+    const id = await app.evaluate(() => window.__apme.nodes.getIds()[4]);
+    const p = await nodePagePos(app, id);
+    const noted = await app.evaluate(() => window.__apme.nodes.get().filter((n) => n._note).length);
+    await app.mouse.move(p.x, p.y);
+    await app.mouse.down();
+    await app.evaluate(() => { window.__glowClips = 0; window.__draws = 0; window.__apme.network.on("afterDrawing", () => window.__draws++); });
+    for (let k = 1; k <= 8; k++) await app.mouse.move(p.x + k * 6, p.y + k * 3);
+    await app.mouse.up();
+    const r = await app.evaluate(() => ({ clips: window.__glowClips, draws: window.__draws }));
+    expect(r.draws).toBeGreaterThan(3);
+    /*  Before: noted nodes * frames (thousands); the cache keeps it to a
+        handful of sprite builds (one per distinct shape and size). */
+    expect(r.clips).toBeLessThan(noted);
+  });
+});
