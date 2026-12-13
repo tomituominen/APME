@@ -4164,11 +4164,11 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
   /*  Strip a trailing footnote marker that export appended to a noted
       node's label: a circled number (U+2460 to U+24FF, ①..⓿ etc.) or the
-      "(n)" fallback, with the separating space. Only the very end of the
-      label is touched, so markers a user legitimately put mid-label are
-      left alone. */
+      "(n)" fallback, with the one separating space export adds. Only the
+      very end of the label is touched, so markers a user legitimately put
+      mid-label, and the label's own trailing spaces, are left alone. */
   function stripNoteMarker(label) {
-    return String(label).replace(/\s*(?:[①-⓿]|\(\d+\))\s*$/, "");
+    return String(label).replace(/ ?(?:[①-⓿]|\(\d+\))$/, "");
   }
 
   /*  Mermaid label syntax differs by node shape:

@@ -63,3 +63,15 @@ test("labels ending in a backslash survive save and reload (#3)", async ({ app }
   expect(labels).toEqual({ nodes: ["C:\\dir\\", "box\\", "db \\ \\"], edge: "p\\" });
   expect(await save(app)).toBe(first);
 });
+
+test("a noted node keeps trailing spaces in its label (#4)", async ({ app }) => {
+  await loadMermaid(app, 'flowchart LR\n  a["x"]\n  b["y"]\n  a --- b');
+  await app.evaluate(() => window.__apme.nodes.update([
+    { id: "a", label: "trail ", _note: "n1", title: "n1" },
+    { id: "b", label: "Step ①", _note: "n2", title: "n2" },
+  ]));
+  const first = await save(app);
+  await loadMermaid(app, first);
+  expect(await app.evaluate(() => window.__apme.nodes.get().map((n) => n.label))).toEqual(["trail ", "Step ①"]);
+  expect(await save(app)).toBe(first);
+});
