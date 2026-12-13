@@ -271,3 +271,44 @@ test.describe("edge bends are limited to 5 edge lengths (#29)", () => {
     expect(Math.abs(v)).toBe(5);
   });
 });
+
+test.describe("node positions are limited to ±100,000 (#32)", () => {
+  const FILE = (pos) => [
+    "flowchart RL",
+    `%% APM-DATA: {"v":1,"dir":"RL","master":"m","pos":${JSON.stringify(pos).replace(/"(-?[0-9.e+]+)"/g, "$1")}}`,
+    '  m(("Root"))', '  a["A"]', '  b["B"]', "  m --- a", "  a --- b",
+  ].join("\n");
+  const positions = (app) => app.evaluate(() => {
+    const p = window.__apme.network.getPositions();
+    return Object.fromEntries(Object.entries(p).map(([k, v]) => [k, [v.x, v.y]]));
+  });
+
+  test("extreme values in a file are capped, and the map still fits and exports", async ({ app }) => {
+    await loadMermaid(app, FILE({ m: [0, 0], a: ["-1e300", 7], b: ["1e12", "-1e12"] }), "far.md");
+    expect(await positions(app)).toEqual({ m: [0, 0], a: [-100000, 7], b: [100000, -100000] });
+    await app.waitForTimeout(100);
+    expect(await app.evaluate(() => window.__apme.network.getScale())).toBeGreaterThan(0.001);
+    await app.evaluate(() => window.__apme.renderExportImage("dark"));   // threw before the fix
+  });
+
+  test("positions within the limit load and save unchanged", async ({ app }) => {
+    await loadMermaid(app, FILE({ m: [0, 0], a: [-100000, 100000], b: [99999, -5] }), "ok.md");
+    expect(await positions(app)).toEqual({ m: [0, 0], a: [-100000, 100000], b: [99999, -5] });
+    const md = await save(app);
+    await loadMermaid(app, md, "ok.md");
+    expect(await save(app)).toBe(md);
+  });
+
+  test("a node dragged beyond the limit is pulled back to it", async ({ app }) => {
+    await loadMermaid(app, FILE({ m: [0, 0], a: [-500, 0], b: [-1000, 0] }), "drag.md");
+    // A real drag that far needs extreme zoom-out, where the node is under a
+    // pixel wide; move it as vis-network would, then end the drag.
+    await app.evaluate(() => {
+      const n = window.__apme.network;
+      n.moveNode("b", -5e6, 2e5);
+      n.emit("dragEnd", { nodes: ["b"], edges: [] });
+    });
+    expect((await positions(app)).b).toEqual([-100000, 100000]);
+    expect(await app.evaluate(() => { const b = window.__apme.nodes.get("b"); return [b.x, b.y, !!b._pinned]; })).toEqual([-100000, 100000, true]);
+  });
+});

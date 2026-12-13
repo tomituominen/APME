@@ -2366,6 +2366,17 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     return Math.max(-MAX_BEND, Math.min(MAX_BEND, x));
   }
 
+  /*  Largest |x| or |y| a node may have, in canvas units: room for hundreds
+      of nodes in a row (layout spacing is a few hundred units), but no node
+      so far away that the fit zooms the map out of sight or the PNG export
+      canvas becomes invalid. Applied on import and at the end of a drag
+      (which can travel millions of units at extreme zoom-out), so a saved
+      position reloads unchanged. */
+  var MAX_COORD = 100000;
+  function clampCoord(x) {
+    return Math.max(-MAX_COORD, Math.min(MAX_COORD, x));
+  }
+
   function paramToAbs(A, B, param) {
     var dx = B.x - A.x;
     var dy = B.y - A.y;
@@ -3993,6 +4004,13 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         the graph reflows. */
     network.on("dragEnd", function (params) {
       if (params && params.nodes && params.nodes.length > 0) {
+        params.nodes.forEach(function (id) {
+          var p = null;
+          try { p = network.getPositions([id])[id]; } catch (err) {}
+          if (p && (Math.abs(p.x) > MAX_COORD || Math.abs(p.y) > MAX_COORD)) {
+            try { network.moveNode(id, clampCoord(p.x), clampCoord(p.y)); } catch (err) {}
+          }
+        });
         try { network.storePositions(); } catch (err) {}
         params.nodes.forEach(function (id) { pinNode(id); });
       }
@@ -4975,7 +4993,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
           if (!Array.isArray(p) || p.length < 2) return;
           var px = Number(p[0]), py = Number(p[1]);
           if (!isFinite(px) || !isFinite(py)) return;
-          if (network) { try { network.moveNode(id, px, py); } catch (e) {} }
+          if (network) { try { network.moveNode(id, clampCoord(px), clampCoord(py)); } catch (e) {} }
           pinIds.push(id);
         });
       }
