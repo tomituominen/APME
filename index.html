@@ -1466,7 +1466,16 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     }
   }
 
+  /*  True while an input method (Chinese, Japanese, Korean, ...) is composing:
+      Enter then picks a candidate and Escape cancels the composition, so the
+      editors must leave those keys alone. Safari reports the keydown that ends
+      a composition with keyCode 229 and isComposing false. */
+  function isImeKey(e) {
+    return !!e.isComposing || e.keyCode === 229;
+  }
+
   function onInlineEditorKey(e) {
+    if (isImeKey(e)) { e.stopPropagation(); return; }
     if ((e.key === "s" || e.key === "S") && (e.metaKey || e.ctrlKey) && !e.altKey) {
       /* Commit the label first, then save; the global handler can't see this
          because the editor stops propagation below. */
@@ -2003,7 +2012,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     if (opts.escape) {
       document.addEventListener("keydown", function (e) {
         var el = getEl();
-        if (e.key === "Escape" && el && !el.classList.contains("hidden")) {
+        if (e.key === "Escape" && !isImeKey(e) && el && !el.classList.contains("hidden")) {
           hide();
           e.stopPropagation();
         }
@@ -2164,6 +2173,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         (including the global shortcuts like N, Tab, R, D, …) is suppressed
         so typing into the note doesn't accidentally trigger graph actions. */
     ta.addEventListener("keydown", function (e) {
+      if (isImeKey(e)) { e.stopPropagation(); return; }
       if (e.key === "Escape") {
         e.preventDefault(); e.stopPropagation();
         hideNoteEditor();

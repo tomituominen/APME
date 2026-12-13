@@ -179,3 +179,50 @@ for (const how of ["hovered", "right-clicked"]) {
     // the fixture fails the test on any console error
   });
 }
+
+test.describe("keys that confirm an IME composition stay in the editor (#19)", () => {
+  /** Send a keydown the way an input method does mid-composition. With
+      safari: true, as Safari reports the key that ends a composition
+      (isComposing false, keyCode 229). */
+  const imeKey = (app, selector, key, safari = false) => app.evaluate(([sel, k, s]) => {
+    const el = document.querySelector(sel);
+    el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    const e = new KeyboardEvent("keydown", { key: k, isComposing: !s, bubbles: true, cancelable: true });
+    if (s) Object.defineProperty(e, "keyCode", { get: () => 229 });
+    el.dispatchEvent(e);
+  }, [selector, key, safari]);
+
+  for (const [key, safari] of [["Enter", false], ["Escape", false], ["Tab", false], ["Enter", true]]) {
+    test(`label editor: ${key}${safari ? " (Safari keyCode 229)" : ""}`, async ({ app }) => {
+      await setup(app);
+      await app.keyboard.press("r");
+      const ed = app.locator("#inline-editor");
+      await expect(ed).toBeFocused();
+      await imeKey(app, "#inline-editor", key, safari);
+      await expect(ed).toBeVisible();
+      expect(await nodeCount(app)).toBe(3);
+    });
+  }
+
+  for (const [key, safari] of [["Enter", false], ["Escape", false], ["Enter", true]]) {
+    test(`note editor: ${key}${safari ? " (Safari keyCode 229)" : ""}`, async ({ app }) => {
+      const id = await setup(app);
+      await app.keyboard.press("e");
+      const ta = app.locator("#note-editor textarea");
+      await expect(ta).toBeFocused();
+      await app.keyboard.type("draft");
+      await imeKey(app, "#note-editor textarea", key, safari);
+      await expect(app.locator("#note-editor")).toBeVisible();
+      expect(await app.evaluate((i) => window.__apme.nodes.get(i)._note || "", id)).toBe("");
+    });
+  }
+
+  test("a plain Enter after the composition still saves", async ({ app }) => {
+    await setup(app);
+    await app.keyboard.press("r");
+    await expect(app.locator("#inline-editor")).toBeFocused();
+    await imeKey(app, "#inline-editor", "Enter");
+    await app.keyboard.press("Enter");
+    await expect(app.locator("#inline-editor")).toBeHidden();
+  });
+});
