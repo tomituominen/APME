@@ -2356,6 +2356,16 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         C = M + u·L·D + v·L·P
       where M is the midpoint, L the edge length, D the unit direction, and
       P the unit perpendicular. */
+  /*  Largest bend on either axis, in edge lengths. The curve's apex sits
+      half as far from the line as the control point, so this is far beyond
+      any useful bend; it stops a hand-edited or hostile file (or a wild
+      drag) from flinging a line, and the fit / export bounds, off-screen.
+      Applied on drag and on import, so a saved bend reloads unchanged. */
+  var MAX_BEND = 5;
+  function clampBend(x) {
+    return Math.max(-MAX_BEND, Math.min(MAX_BEND, x));
+  }
+
   function paramToAbs(A, B, param) {
     var dx = B.x - A.x;
     var dy = B.y - A.y;
@@ -2505,7 +2515,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       var p = absToParam(ep.A, ep.B, absControlPt);
       edges.update({
         id: edgeId,
-        _bend: { u: p.u, v: p.v },
+        _bend: { u: clampBend(p.u), v: clampBend(p.v) },
         /* Hide vis-network's straight stroke; we render the curve ourselves. */
         color: { color: TRANSPARENT, highlight: TRANSPARENT, hover: TRANSPARENT, inherit: false }
         /*  No font override needed: the global edges.font is already
@@ -5003,7 +5013,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
           if (target) {
             edges.update({
               id: target.id,
-              _bend: { u: u, v: v },
+              _bend: { u: clampBend(u), v: clampBend(v) },
               color: { color: TRANSPARENT, highlight: TRANSPARENT, hover: TRANSPARENT, inherit: false }
             });
           }

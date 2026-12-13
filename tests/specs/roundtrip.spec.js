@@ -221,3 +221,53 @@ test("the sample map and a full export load with no skipped lines (#8)", async (
   await loadMermaid(app, await save(app), "full.md");
   await expect(app.locator("#status")).not.toContainText("skipped");
 });
+
+test.describe("edge bends are limited to 5 edge lengths (#29)", () => {
+  const FILE = (bends) => [
+    "flowchart RL",
+    `%% APM-DATA: {"v":1,"dir":"RL","master":"m","pos":{"m":[0,0],"a":[-500,0],"b":[-1000,0]},"bends":${JSON.stringify(bends)}}`,
+    '  m(("Root"))', '  a["A"]', '  b["B"]', "  m --- a", "  a --- b",
+  ].join("\n");
+  const bends = (app) => app.evaluate(() => Object.fromEntries(window.__apme.edges.get()
+    .map((e) => [e.from + "|" + e.to, e._bend ? [e._bend.u, e._bend.v] : null])));
+
+  test("extreme values in a file are capped", async ({ app }) => {
+    await loadMermaid(app, FILE({ "m|a": [0.5, 1e6], "a|b": [-1e300, -7] }), "wild.md");
+    expect(await bends(app)).toEqual({ "m|a": [0.5, 5], "a|b": [-5, -5] });
+    const b = await app.evaluate(() => window.__apme.exportBounds({ aura: false }));
+    // nodes span 1000 units; a capped bend can add at most 2.5 edge lengths
+    expect(b.w).toBeLessThan(5000);
+    expect(b.h).toBeLessThan(5000);
+  });
+
+  test("bends within the limit load and save unchanged", async ({ app }) => {
+    const file = FILE({ "m|a": [0.25, -0.5], "a|b": [-5, 5] });
+    await loadMermaid(app, file, "ok.md");
+    expect(await bends(app)).toEqual({ "m|a": [0.25, -0.5], "a|b": [-5, 5] });
+    const md = await save(app);
+    await loadMermaid(app, md, "ok.md");
+    expect(await save(app)).toBe(md);
+  });
+
+  test("dragging a line far away stops at the limit", async ({ app }) => {
+    await loadMermaid(app, FILE({}), "drag.md");
+    await app.waitForTimeout(100);
+    // Zoom far out so the screen edge is many edge lengths from the line.
+    await app.evaluate(() => window.__apme.network.moveTo({ position: { x: -250, y: 0 }, scale: 0.05, animation: false }));
+    await app.waitForTimeout(100);
+    const mid = await app.evaluate(() => {
+      const n = window.__apme.network;
+      const d = n.canvasToDOM({ x: -250, y: 0 });
+      const r = document.getElementById("network").getBoundingClientRect();
+      return { x: r.left + d.x, y: r.top + d.y, bottom: r.bottom };
+    });
+    await app.mouse.move(mid.x, mid.y);
+    await app.mouse.down();
+    await app.mouse.move(mid.x, mid.y + 40, { steps: 4 });
+    await app.mouse.move(mid.x, mid.bottom - 5, { steps: 8 });
+    await app.mouse.up();
+    const [u, v] = (await bends(app))["m|a"];
+    expect(Math.abs(u)).toBeLessThanOrEqual(5);
+    expect(Math.abs(v)).toBe(5);
+  });
+});
