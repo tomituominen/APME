@@ -215,12 +215,16 @@ there's nothing to switch on.
 - A draft is kept **only while there are unsaved changes**. The moment the
   graph matches the last Save/Open/New, the draft is dropped, so a stale draft
   never shadows a file you've already saved.
-- On the next launch, if a draft survived, a small banner offers **Restore** or
-  **Discard**. It's non-blocking: the canvas is usable behind it. Restored
-  work stays marked unsaved so you're nudged to **Save** it to a real file.
+- Each tab keeps its own draft, so working in one tab never deletes or
+  overwrites another tab's unsaved work.
+- On the next launch, if a closed or crashed tab left a draft, a small banner
+  offers **Restore** or **Discard** (the newest one first). It's non-blocking:
+  the canvas is usable behind it, and the draft stays stored until you choose.
+  Restored work stays marked unsaved so you're nudged to **Save** it to a real
+  file.
 - This is a safety net, not a substitute for saving: it lives in one browser
-  profile on one machine, holds a single most-recent draft, and is cleared by
-  **Discard** or by the browser clearing site data. If `localStorage` is
+  profile on one machine, and a draft is cleared by **Discard** or by the
+  browser clearing site data. If `localStorage` is
   unavailable (e.g. locked-down private mode), auto-save silently does nothing.
 - **Privacy:** the draft is stored unencrypted and is readable by any page on
   the same origin. On the hosted version that's every GitHub Pages site under

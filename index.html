@@ -661,11 +661,24 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
        baseline (reusing lastSavedSignature); the moment it matches (or the
        canvas empties), the draft is removed, so a stale draft can never shadow
        a saved file.
-     - On startup a surviving draft (i.e. there WAS unsaved work at last exit)
-       is offered for one-click recovery (see DOMContentLoaded).
+     - Every tab keeps its own draft (AUTOSAVE_PREFIX + tab id), so one tab
+       can never delete or overwrite another's. The tab id lives in
+       sessionStorage, so a reloaded or session-restored tab keeps it.
+     - On startup the tab asks the other open tabs who they are (a
+       BroadcastChannel ping) and offers the newest draft that no open tab
+       owns, i.e. unsaved work left by a closed or crashed tab, for one-click
+       recovery. The offered draft stays in storage, untouched by new edits,
+       until Restore or Discard (see startRecoveryCheck).
      =========================================================================== */
-  var AUTOSAVE_KEY = "apme:autosave:v1";
+  var AUTOSAVE_KEY = "apme:autosave:v1";            /* pre-1.1 single slot: read, never written */
+  var AUTOSAVE_PREFIX = AUTOSAVE_KEY + ":";          /* + tab id */
+  var TAB_ID_KEY = "apme:tab-id";                    /* sessionStorage */
+  var TAB_CHANNEL = "apme:tabs";
+  var TAB_PING_MS = 250;   /* how long startup waits for open tabs to answer */
   var AUTOSAVE_DEBOUNCE_MS = 800;
+  var _tabId = null;
+  var _pendingDraftKey = null;   /* storage key of the draft the banner offers */
+  var _tabChannel = null;
   var _autosaveTimer = null;
   /*  Re-entrancy guard: exportMermaid() calls storePositions(), which fires
       DataSet events; without this, our own write would re-trigger us. */
@@ -676,19 +689,51 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     catch (e) { return false; }   /* access itself can throw in locked-down contexts */
   }
 
+  function newTabId() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+
+  function setTabId(id) {
+    _tabId = id;
+    try { sessionStorage.setItem(TAB_ID_KEY, id); } catch (e) {}
+  }
+
+  function myDraftKey() {
+    if (!_tabId) setTabId(newTabId());
+    return AUTOSAVE_PREFIX + _tabId;
+  }
+
+  /*  Answer other tabs' "who's open?" pings with this tab's id. A ping
+      carries the asking tab's nonce so a tab ignores its own ping. */
+  var _pingNonce = null;
+  function openTabChannel() {
+    if (_tabChannel || typeof BroadcastChannel === "undefined") return;
+    try {
+      _tabChannel = new BroadcastChannel(TAB_CHANNEL);
+      _tabChannel.onmessage = function (ev) {
+        var m = ev.data;
+        if (m && m.type === "ping" && m.nonce !== _pingNonce && _tabId) {
+          _tabChannel.postMessage({ type: "here", id: _tabId, nonce: m.nonce });
+        }
+      };
+    } catch (e) { _tabChannel = null; }
+  }
+
+
   function writeAutosaveNow() {
     _autosaveTimer = null;
     if (!autosaveAvailable()) return;
     _autosaveBusy = true;
     try {
+      var key = myDraftKey();
       if (nodes.length === 0 && edges.length === 0) {
-        localStorage.removeItem(AUTOSAVE_KEY);          /* nothing to recover */
+        localStorage.removeItem(key);          /* nothing to recover */
       } else {
         var md = exportMermaid();
         if (md === lastSavedSignature) {
-          localStorage.removeItem(AUTOSAVE_KEY);        /* matches the saved file → no draft needed */
+          localStorage.removeItem(key);        /* matches the saved file → no draft needed */
         } else {
-          localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({
+          localStorage.setItem(key, JSON.stringify({
             v: 1, mermaid: md, filename: lastFilename || null, savedAt: Date.now()
           }));
         }
@@ -714,21 +759,75 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     writeAutosaveNow();
   }
 
-  function removeAutosave() {
-    if (_autosaveTimer) { clearTimeout(_autosaveTimer); _autosaveTimer = null; }
-    if (!autosaveAvailable()) return;
-    try { localStorage.removeItem(AUTOSAVE_KEY); } catch (e) {}
+  function removeDraft(key) {
+    if (!key || !autosaveAvailable()) return;
+    try { localStorage.removeItem(key); } catch (e) {}
   }
 
-  function readAutosave() {
+  function readDraft(key) {
     if (!autosaveAvailable()) return null;
     try {
-      var raw = localStorage.getItem(AUTOSAVE_KEY);
+      var raw = localStorage.getItem(key);
       if (!raw) return null;
       var d = JSON.parse(raw);
       if (d && typeof d.mermaid === "string" && d.mermaid.length > 0) return d;
     } catch (e) {}
     return null;
+  }
+
+  /*  This tab's own draft (null if none). */
+  function readAutosave() {
+    return readDraft(myDraftKey());
+  }
+
+  /*  Startup: settle this tab's id, ask which tabs are open, then offer the
+      newest draft that no open tab owns. */
+  function startRecoveryCheck() {
+    var id = null;
+    try { id = sessionStorage.getItem(TAB_ID_KEY); } catch (e) {}
+    /*  This tab's own draft survived a reload or session restore: carry on
+        under a fresh id, so new edits can't overwrite the draft on offer. */
+    if (!id || readDraft(AUTOSAVE_PREFIX + id)) id = newTabId();
+    setTabId(id);
+    openTabChannel();
+
+    var live = Object.create(null);
+    var ch = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        _pingNonce = newTabId();
+        ch = new BroadcastChannel(TAB_CHANNEL);
+        ch.onmessage = function (ev) {
+          var m = ev.data;
+          if (m && m.type === "here" && m.nonce === _pingNonce && typeof m.id === "string") live[m.id] = true;
+        };
+        ch.postMessage({ type: "ping", nonce: _pingNonce });
+      } catch (e) { ch = null; }
+    }
+    setTimeout(function () {
+      if (ch) { try { ch.close(); } catch (e) {} }
+      /*  A duplicated tab inherits sessionStorage, so an open tab may already
+          use this id: take a fresh one. */
+      if (live[_tabId]) setTabId(newTabId());
+      var mine = myDraftKey();
+      var best = null;
+      if (autosaveAvailable()) {
+        try {
+          for (var i = 0; i < localStorage.length; i++) {
+            var k = localStorage.key(i);
+            if (!k || k === mine) continue;
+            if (k !== AUTOSAVE_KEY && k.indexOf(AUTOSAVE_PREFIX) !== 0) continue;
+            var owner = k === AUTOSAVE_KEY ? null : k.slice(AUTOSAVE_PREFIX.length);
+            if (owner && live[owner]) continue;   /* an open tab's work */
+            var d = readDraft(k);
+            if (d && (!best || (d.savedAt || 0) > (best.draft.savedAt || 0))) best = { key: k, draft: d };
+          }
+        } catch (e) {}
+      }
+      if (!best) return;
+      _pendingDraftKey = best.key;
+      showRecoveryBanner(best.draft);
+    }, ch ? TAB_PING_MS : 0);
   }
 
   /*  Non-blocking crash-recovery prompt: a small banner (NOT a modal) offering
@@ -772,11 +871,15 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       /* Recovered work isn't in a file yet; keep it 'unsaved' so the
          beforeunload guard still warns and the user is nudged to Save. */
       lastSavedSignature = null;
+      removeDraft(_pendingDraftKey);   /* now this tab's own draft (below) */
+      _pendingDraftKey = null;
+      flushAutosave();
       close();
       flashStatus("Recovered unsaved work. Use Save to write it to a file");
     });
     discard.addEventListener("click", function () {
-      removeAutosave();
+      removeDraft(_pendingDraftKey);
+      _pendingDraftKey = null;
       close();
       flashStatus("Discarded recovered draft");
     });
@@ -5525,13 +5628,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     });
     window.addEventListener("pagehide", flushAutosave);
 
-    /* Crash recovery: if a draft survived (there was unsaved work at last exit),
-       surface a non-blocking banner offering Restore / Discard. Deferred via
-       setTimeout so the canvas paints first. */
-    (function () {
-      var draft = readAutosave();
-      if (draft) setTimeout(function () { showRecoveryBanner(draft); }, 0);
-    })();
+    /* Crash recovery: if a closed or crashed tab left unsaved work, surface
+       a non-blocking banner offering Restore / Discard (startRecoveryCheck). */
+    startRecoveryCheck();
 
     /* Warn before discarding GENUINELY unsaved work (changed since the last
        save / open / new), not after a clean save or for no-op actions. */

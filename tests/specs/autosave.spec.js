@@ -1,12 +1,24 @@
-const { test, expect, loadMermaid, AUTOSAVE_KEY } = require("../helpers/app");
+const { test, expect, loadMermaid, newTab, onDialog, typeLabel, AUTOSAVE_KEY } = require("../helpers/app");
 
 const GRAPH = 'flowchart RL\n  m(("Master"))\n  a["Alpha"]\n  m --- a\n';
 
-function draft(page) {
-  return page.evaluate((k) => {
-    const raw = localStorage.getItem(k);
-    return raw ? JSON.parse(raw) : null;
-  }, AUTOSAVE_KEY);
+/** Every autosave draft in storage (each tab has its own key). */
+function drafts(page) {
+  return page.evaluate((k) => Object.keys(localStorage)
+    .filter((key) => key === k || key.startsWith(k + ":"))
+    .map((key) => JSON.parse(localStorage.getItem(key))), AUTOSAVE_KEY);
+}
+
+/** The only draft in storage, or null; fails if there are several. */
+async function draft(page) {
+  const all = await drafts(page);
+  expect(all.length, "number of drafts").toBeLessThanOrEqual(1);
+  return all[0] || null;
+}
+
+async function reload(page) {
+  await page.reload();
+  await page.waitForFunction(() => !!window.__apme);
 }
 
 /** Load GRAPH, then make an unsaved edit and flush it to storage. */
@@ -49,8 +61,7 @@ test("edits are autosaved without an explicit flush (debounced)", async ({ app }
 
 test("after a reload, Restore brings back the exact unsaved work", async ({ app }) => {
   await makeDirtyDraft(app, "CRASH-EDIT");
-  await app.reload();
-  await app.waitForFunction(() => !!window.__apme);
+  await reload(app);
 
   const banner = app.locator("#recovery-banner");
   await expect(banner).toBeVisible();
@@ -70,8 +81,7 @@ test("after a reload, Restore brings back the exact unsaved work", async ({ app 
 
 test("Discard drops the draft for good", async ({ app }) => {
   await makeDirtyDraft(app);
-  await app.reload();
-  await app.waitForFunction(() => !!window.__apme);
+  await reload(app);
 
   const banner = app.locator("#recovery-banner");
   await banner.locator("button:not(.rb-primary)").click();
@@ -79,8 +89,49 @@ test("Discard drops the draft for good", async ({ app }) => {
   expect(await draft(app)).toBeNull();
   expect(await app.evaluate(() => window.__apme.nodes.length)).toBe(0);
 
-  await app.reload();
-  await app.waitForFunction(() => !!window.__apme);
-  await app.waitForTimeout(200); // the banner would appear on a setTimeout(0)
+  await reload(app);
+  await app.waitForTimeout(500); // the banner would appear after the open-tabs check
   await expect(banner).toHaveCount(0);
+});
+
+test("each tab keeps its own draft; another tab can't delete it (#9)", async ({ app, context }) => {
+  await makeDirtyDraft(app, "TAB-A");
+
+  // Tab B opens while A is still open: no banner for A's live work, and
+  // B going clean, loading a file or hiding must leave A's draft alone.
+  const b = await newTab(context);
+  await b.waitForTimeout(500);
+  await expect(b.locator("#recovery-banner")).toHaveCount(0);
+  await b.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await loadMermaid(b, GRAPH, "b.md");
+  await b.evaluate(() => window.__apme.flushAutosave());
+  expect((await draft(app)).mermaid).toContain("TAB-A");
+  await b.close();
+
+  // Once A is gone (closed or crashed), the next tab offers its work.
+  await app.close();
+  const c = await newTab(context);
+  await expect(c.locator("#recovery-banner")).toBeVisible();
+  await c.locator("#recovery-banner button.rb-primary").click();
+  expect(await c.evaluate(() => window.__apme.nodes.get("a").label)).toBe("TAB-A");
+  await c.close();
+});
+
+test("the offered draft survives new edits until Restore or Discard (#12)", async ({ app }) => {
+  await makeDirtyDraft(app, "CRASHED");
+  await reload(app);
+  await expect(app.locator("#recovery-banner")).toBeVisible();
+
+  // Ignore the banner and start a new map.
+  await app.keyboard.press("n");
+  await typeLabel(app, "Fresh");
+  await app.evaluate(() => window.__apme.flushAutosave());
+  const all = (await drafts(app)).map((d) => d.mermaid);
+  expect(all.some((m) => m.includes("CRASHED")), "the offered draft").toBe(true);
+  expect(all.some((m) => m.includes("Fresh")), "the new work's own draft").toBe(true);
+
+  // Reloading offers the newest unsaved work; the older draft is still kept.
+  await reload(app);
+  await expect(app.locator("#recovery-banner")).toBeVisible();
+  expect((await drafts(app)).length).toBe(2);
 });

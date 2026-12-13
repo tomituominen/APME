@@ -88,6 +88,19 @@ const test = base.test.extend({
   },
 });
 
+/** Open the editor in another tab of the same browser (shared storage). */
+async function newTab(context, origin = ORIGIN) {
+  const page = await context.newPage();
+  page.on("dialog", (d) => (d.type() === "beforeunload" ? d.accept() : d.dismiss()));
+  const html = patchedIndex();
+  await page.route(`${origin}/**`, (route) =>
+    route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: html })
+  );
+  await page.goto(`${origin}/`);
+  await page.waitForFunction(() => !!window.__apme);
+  return page;
+}
+
 /** Load Mermaid text through the app's real importer. */
 async function loadMermaid(page, text, filename = "test.md") {
   await page.evaluate(([t, f]) => window.__apme.loadMermaid(t, f), [text, filename]);
@@ -136,5 +149,6 @@ module.exports = {
   onDialog,
   typeLabel,
   readRepoFile,
+  newTab,
   AUTOSAVE_KEY: "apme:autosave:v1",
 };
