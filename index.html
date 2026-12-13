@@ -1989,8 +1989,11 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
   /*  Only one popup at a time: opening one (often from the keyboard, where
       no outside click closes the others) hides the rest. `keep` is the popup
-      being opened, or null when the inline label editor opens. */
+      being opened, or null when the inline label editor opens. Opening any
+      of them also ends connect mode (C), whose next click would otherwise
+      land on the popup's target instead. */
   function closePopupsExcept(keep) {
+    if (edgeAddSource) cancelEdgeAdd();
     if (colorPicker && keep !== colorPicker) hideColorPicker();
     if (noteEditor && keep !== noteEditor) hideNoteEditor();
     if (exportPanel && keep !== exportPanel) hideExportPanel();
@@ -5789,9 +5792,11 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     nodes.on("*", scheduleAutosave);
     edges.on("*", scheduleAutosave);
     /* --- A popup bound to a node closes when that node is deleted (Delete,
-       undo, New, Open), so it can't act on a node that is gone. --- */
+       undo, New, Open), so it can't act on a node that is gone; so does
+       connect mode started from it. --- */
     nodes.on("remove", function (event, props) {
       var gone = (props && props.items) || [];
+      if (edgeAddSource != null && gone.indexOf(edgeAddSource) !== -1) cancelEdgeAdd();
       if (colorPickerNodeId != null && gone.indexOf(colorPickerNodeId) !== -1) hideColorPicker();
       if (noteEditorNodeId != null && gone.indexOf(noteEditorNodeId) !== -1) hideNoteEditor();
     });

@@ -340,3 +340,41 @@ test.describe("opening one popup closes the others (#21)", () => {
     await expect(app.locator("#note-editor")).toBeHidden();
   });
 });
+
+test.describe("connect mode (C) ends cleanly (#22)", () => {
+  const connecting = (app) => expect(app.locator("#network"));
+
+  test("when its source node is deleted", async ({ app }) => {
+    await setup(app, "B");
+    await app.keyboard.press("c");
+    await connecting(app).toHaveClass(/adding-edge/);
+    await app.keyboard.press("Delete");
+    await connecting(app).not.toHaveClass(/adding-edge/);
+    await expect(app.locator("#status")).not.toContainText("Click a target");
+  });
+
+  test("when the source is removed by undo", async ({ app }) => {
+    await setup(app, "B");
+    await app.keyboard.press("Tab");           // chain a new node off B
+    await expect(app.locator("#inline-editor")).toBeFocused();
+    await app.keyboard.type("New");
+    await app.keyboard.press("Enter");
+    await app.keyboard.press("c");             // connect from the new node
+    await connecting(app).toHaveClass(/adding-edge/);
+    await app.keyboard.press("ControlOrMeta+z");
+    expect(await nodeCount(app)).toBe(3);
+    await connecting(app).not.toHaveClass(/adding-edge/);
+  });
+
+  for (const key of ["r", "e"]) {
+    test(`when ${key.toUpperCase()} opens an editor`, async ({ app }) => {
+      await setup(app);
+      await app.keyboard.press("c");
+      await connecting(app).toHaveClass(/adding-edge/);
+      await app.keyboard.press(key);
+      await connecting(app).not.toHaveClass(/adding-edge/);
+      await app.keyboard.press("Escape");
+      await connecting(app).not.toHaveClass(/adding-edge/);
+    });
+  }
+});
