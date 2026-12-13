@@ -1854,6 +1854,14 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       moves it to the opposite side of the anchor on overflow (the small
       right-click popups); otherwise it is clamped to the viewport edge (the
       wider note editor). fallbackW/H cover the first open, before layout. */
+  /*  Call when hiding a popup: if keyboard focus is inside it, drop focus
+      back to the page. Otherwise focus stays on an invisible button, and
+      the keyboard handler ignores graph shortcuts while a button has focus. */
+  function releaseFocusFrom(el) {
+    var a = document.activeElement;
+    if (el && a && a !== document.body && el.contains(a)) a.blur();
+  }
+
   function positionPopupAt(el, clientX, clientY, opts) {
     opts = opts || {};
     var offset = opts.offset || 0;
@@ -2003,6 +2011,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
   function hideColorPicker() {
     if (!colorPicker) return;
+    releaseFocusFrom(colorPicker);
     colorPicker.classList.add("hidden");
     colorPickerNodeId = null;
   }
@@ -2112,6 +2121,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
   function hideNoteEditor() {
     if (!noteEditor) return;
+    releaseFocusFrom(noteEditor);
     noteEditor.classList.add("hidden");
     noteEditorNodeId = null;
   }
@@ -3664,7 +3674,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   }
 
   function hideExportPanel() {
-    if (exportPanel) exportPanel.classList.add("hidden");
+    if (!exportPanel) return;
+    releaseFocusFrom(exportPanel);
+    exportPanel.classList.add("hidden");
   }
 
   /* ===========================================================================
@@ -5466,6 +5478,14 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       showExportPanel();
     });
     document.getElementById("file-input").addEventListener("change", onFileChosen);
+    /*  A mouse click must not leave focus on a toolbar button or the brand
+        link: the keyboard handler ignores graph shortcuts while one has
+        focus, so N, Delete and the rest would stop working until the canvas
+        is clicked. Keyboard users can still Tab to them. (Not the curve
+        <select>, which needs focus to open.) */
+    document.querySelectorAll("#toolbar button, #toolbar a").forEach(function (el) {
+      el.addEventListener("mousedown", function (e) { e.preventDefault(); });
+    });
 
     /*  Curve-style dropdown: populate from CURVE_TYPES, default to the current
         EXPORT_CURVE, and update EXPORT_CURVE on change. */

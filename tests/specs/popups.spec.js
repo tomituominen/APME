@@ -1,6 +1,6 @@
 // Keyboard, focus and popup behaviour found in the bug sweep (one test per
 // GitHub issue unless noted).
-const { test, expect, loadMermaid, nodeIdByLabel } = require("../helpers/app");
+const { test, expect, loadMermaid, nodeIdByLabel, onDialog } = require("../helpers/app");
 
 const GRAPH = [
   "flowchart RL",
@@ -35,4 +35,50 @@ test("saving a note for a node deleted meanwhile adds no ghost node (#16)", asyn
   await app.click("#note-editor button.save");
   expect(await nodeCount(app)).toBe(2);
   await expect(app.locator("#note-editor")).toBeHidden();
+});
+
+test.describe("shortcuts keep working after toolbar clicks and popups (#18)", () => {
+  test("after clicking New", async ({ app }) => {
+    await setup(app);
+    onDialog(app, (d) => d.accept());   /* "discard changes?" if asked */
+    await app.click("#btn-new");
+    await app.keyboard.press("n");
+    expect(await nodeCount(app)).toBe(1);
+  });
+
+  test("after toggling Export shut", async ({ app }) => {
+    await setup(app);
+    await app.click("#btn-export");
+    await app.click("#btn-export");
+    await expect(app.locator("#export-panel")).toBeHidden();
+    await app.keyboard.press("n");
+    expect(await nodeCount(app)).toBe(4);
+  });
+
+  test("after closing Export with Escape", async ({ app }) => {
+    await setup(app);
+    await app.click("#btn-export");
+    await expect(app.locator("#export-panel .ep-download")).toBeFocused();
+    await app.keyboard.press("Escape");
+    await expect(app.locator("#export-panel")).toBeHidden();
+    expect(await app.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await app.keyboard.press("n");
+    expect(await nodeCount(app)).toBe(4);
+  });
+
+  test("after picking a colour", async ({ app }) => {
+    const id = await setup(app);
+    const p = await app.evaluate((i) => {
+      const net = window.__apme.network;
+      const d = net.canvasToDOM(net.getPositions([i])[i]);
+      const r = document.getElementById("network").getBoundingClientRect();
+      return { x: r.left + d.x, y: r.top + d.y };
+    }, id);
+    await app.mouse.click(p.x, p.y, { button: "right" });
+    await app.locator("#color-picker .swatch").nth(2).click();
+    await expect(app.locator("#color-picker")).toBeHidden();
+    await app.evaluate((i) => window.__apme.network.selectNodes([i]), id);
+    await app.keyboard.press("n");
+    expect(await nodeCount(app)).toBe(4);
+  });
 });
