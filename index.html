@@ -4607,12 +4607,28 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     }
     /* Drop comment lines (`%% …`) entirely, including the APM-DATA one
        which we've already extracted above. */
+    /*  Mermaid statements may end in `;` or share a line, separated by
+        `;`. Split only at the top level: a `;` inside "quotes", shape text
+        ([...], (...), {...}) or |edge text| is part of a label. */
+    function splitStatements(l) {
+      var parts = [], cur = "", depth = 0, inQuote = false, inPipe = false;
+      for (var k = 0; k < l.length; k++) {
+        var ch = l.charAt(k);
+        if (inQuote) { if (ch === '"') inQuote = false; }
+        else if (ch === '"') inQuote = true;
+        else if (ch === "[" || ch === "(" || ch === "{") depth++;
+        else if ((ch === "]" || ch === ")" || ch === "}") && depth > 0) depth--;
+        else if (ch === "|" && depth === 0) inPipe = !inPipe;
+        else if (ch === ";" && depth === 0 && !inPipe) { parts.push(cur); cur = ""; continue; }
+        cur += ch;
+      }
+      parts.push(cur);
+      return parts;
+    }
     var lines = [];
     String(body || "").split(/\r?\n/).forEach(function (l) {
       if (/^\s*%%/.test(l)) return;
-      /*  Mermaid statements may end in `;` or share a line, separated by
-          `;` (only split lines without quotes, where `;` can't be text). */
-      (l.indexOf('"') === -1 ? l.split(";") : [l.replace(/;\s*$/, "")]).forEach(function (part) {
+      splitStatements(l).forEach(function (part) {
         part = part.replace(/\s+$/, "");
         if (part.length > 0) lines.push(part);
       });

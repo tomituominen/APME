@@ -1,7 +1,7 @@
 // Save/load edge cases found in the bug sweep (one test per GitHub issue).
 // Each loads a file, saves it, reloads the saved text and checks that
 // nothing changed or went missing.
-const { test, expect, loadMermaid, onDialog } = require("../helpers/app");
+const { test, expect, loadMermaid, onDialog, readRepoFile } = require("../helpers/app");
 
 const save = (page) => page.evaluate(() => window.__apme.exportMermaid());
 
@@ -176,4 +176,48 @@ test.describe("common plain-Mermaid edge forms are imported (#8)", () => {
     await loadMermaid(app, "flowchart LR\n  A --> B\n  A --x?? B\n  linkStyle 0 stroke:#f00\n  subgraph S\n  end", "odd.md");
     await expect(app.locator("#status")).toContainText("skipped 1 line it couldn't read");
   });
+});
+
+test.describe("';' splits statements only outside label text (#28)", () => {
+  const graph = (app) => app.evaluate(() => ({
+    nodes: window.__apme.nodes.get().map((n) => n.id + "=" + n.label).sort(),
+    edges: window.__apme.edges.get().map((e) => e.from + ">" + e.to + (e.label ? ":" + e.label : "")).sort(),
+  }));
+
+  test("inside brackets, parentheses, braces and |edge text|", async ({ app }) => {
+    await loadMermaid(app, ["flowchart RL", "  C[a; b]", "  C --> D", "  E((c; d)) --> F{e; f}", "  G -->|x; y| H"].join("\n"), "semi.md");
+    expect(await graph(app)).toEqual({
+      nodes: ["C=a; b", "D=D", "E=c; d", "F=e; f", "G=G", "H=H"],
+      edges: ["C>D", "E>F", "G>H:x; y"],
+    });
+    await expect(app.locator("#status")).not.toContainText("skipped");
+  });
+
+  test("still splits between quoted statements", async ({ app }) => {
+    await loadMermaid(app, ['flowchart RL', '  a["p; q"]; b["r"];', "  a --> b;"].join("\n"), "q.md");
+    expect(await graph(app)).toEqual({ nodes: ["a=p; q", "b=r"], edges: ["a>b"] });
+  });
+});
+
+test("ids that start with an ignored keyword still load (#8)", async ({ app }) => {
+  await loadMermaid(app, ["flowchart RL", '  end-user["End user"] --> endpoint', '  class1["C1"]', "  subgraph1 --> direction_x", "  class1 --> click_a"].join("\n"), "kw.md");
+  const ids = await app.evaluate(() => window.__apme.nodes.getIds().sort());
+  expect(ids).toEqual(["class1", "click_a", "direction_x", "end-user", "endpoint", "subgraph1"]);
+  expect(await app.evaluate(() => window.__apme.edges.length)).toBe(3);
+  await expect(app.locator("#status")).not.toContainText("skipped");
+});
+
+test("the sample map and a full export load with no skipped lines (#8)", async ({ app }) => {
+  await loadMermaid(app, readRepoFile("sample-graph.md"), "sample-graph.md");
+  await expect(app.locator("#status")).not.toContainText("skipped");
+  await loadMermaid(app, ['flowchart LR', '  m(("Root"))', '  a["A"]', '  b[("Store")]', "  m --- a", "  a -.- b", "  style a fill:#b35c00"].join("\n"));
+  await app.evaluate(() => {
+    const A = window.__apme;
+    A.nodes.update({ id: "a", _note: "note one", title: "note one" });
+    const e = A.edges.get().find((x) => x.from === "a");
+    A.edges.update({ id: e.id, _bend: { u: 0.5, v: 0.2 } });
+  });
+  await app.locator("#curve-select").selectOption("linear");
+  await loadMermaid(app, await save(app), "full.md");
+  await expect(app.locator("#status")).not.toContainText("skipped");
 });
