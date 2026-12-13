@@ -103,3 +103,174 @@ test("Enter inserts the new sibling directly below the selected node", async ({ 
   await settle(app);
   expect(await overlaps(app)).toEqual([]);
 });
+
+// ---------------------------------------------------------------------------
+// Small viewports: label editor clamping (#36) and toolbar wrapping (#40).
+// ---------------------------------------------------------------------------
+
+const PAIR = [
+  "flowchart RL",
+  '%% APM-DATA: {"v":1,"dir":"RL","master":"m","pos":{"m":[0,0],"a":[-500,0]}}',
+  '  m(("Root"))',
+  '  a["A"]',
+  "  m --- a",
+].join("\n");
+
+/** Load PAIR at `vp`, then pan (scale 1) so node `label` sits at canvas-relative (x, y). */
+async function placeNode(app, vp, label, x, y) {
+  await app.setViewportSize(vp);
+  await loadMermaid(app, PAIR);
+  await app.waitForTimeout(100);
+  const id = await nodeIdByLabel(app, label);
+  await app.evaluate(([i, px, py]) => {
+    const net = window.__apme.network;
+    const p = net.getPositions([i])[i];
+    const r = document.getElementById("network").getBoundingClientRect();
+    net.moveTo({ position: { x: p.x, y: p.y }, scale: 1, animation: false });
+    // moveTo centres the node; shift the view so it lands at (px, py).
+    const c = net.canvasToDOM(p);
+    net.moveTo({ position: { x: p.x + (r.width / 2 - px), y: p.y + (r.height / 2 - py) }, scale: 1, animation: false });
+    net.selectNodes([i]);
+    if (document.activeElement) document.activeElement.blur();
+  }, [id, x, y]);
+  return id;
+}
+
+/** The editor's bounding box must lie inside the window, with the width capped. */
+async function expectEditorInside(app) {
+  const ed = app.locator("#inline-editor");
+  await expect(ed).toBeVisible();
+  const { box, vw, vh } = await app.evaluate(() => {
+    const r = document.getElementById("inline-editor").getBoundingClientRect();
+    return { box: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width },
+             vw: window.innerWidth, vh: window.innerHeight };
+  });
+  expect(box.left).toBeGreaterThanOrEqual(0);
+  expect(box.top).toBeGreaterThanOrEqual(0);
+  expect(box.right).toBeLessThanOrEqual(vw);
+  expect(box.bottom).toBeLessThanOrEqual(vh);
+  expect(box.width).toBeLessThanOrEqual(vw);
+}
+
+const VIEWPORTS = [
+  { name: "1024x768", vp: { width: 1024, height: 768 } },
+  { name: "390x844", vp: { width: 390, height: 844 } },
+];
+
+test.describe("the label editor stays inside the window (#36)", () => {
+  for (const { name, vp } of VIEWPORTS) {
+    test(`node near the top-left edge, ${name}`, async ({ app }) => {
+      await placeNode(app, vp, "A", 4, 4);
+      await app.keyboard.press("r");
+      await expectEditorInside(app);
+    });
+
+    test(`node near the bottom-right edge, ${name}`, async ({ app }) => {
+      await placeNode(app, vp, "A", vp.width - 4, vp.height - 150);
+      await app.keyboard.press("r");
+      await expectEditorInside(app);
+    });
+
+    test(`edge label near the corners, ${name}`, async ({ app }) => {
+      for (const [fx, fy] of [[0, 0], [1, 1]]) {
+        await placeNode(app, vp, "A", 4, 4);
+        // Put the edge midpoint (halfway between the nodes) near the chosen corner.
+        const mid = await app.evaluate(([w, h, ax, ay]) => {
+          const net = window.__apme.network;
+          const pa = net.getPositions();
+          const ids = Object.keys(pa);
+          const mx = (pa[ids[0]].x + pa[ids[1]].x) / 2, my = (pa[ids[0]].y + pa[ids[1]].y) / 2;
+          const r = document.getElementById("network").getBoundingClientRect();
+          net.moveTo({ position: { x: mx + (r.width / 2 - ax), y: my + (r.height / 2 - ay) }, scale: 1, animation: false });
+          return net.canvasToDOM({ x: mx, y: my });
+        }, [vp.width, vp.height, fx ? vp.width - 6 : 6, fy ? vp.height - 150 : 120]);
+        const r = await app.evaluate(() => {
+          const b = document.getElementById("network").getBoundingClientRect();
+          return { left: b.left, top: b.top };
+        });
+        await app.mouse.click(r.left + mid.x, r.top + mid.y, { button: "right" });
+        await expectEditorInside(app);
+        await expect(app.locator("#inline-editor")).toBeFocused();
+        await app.keyboard.press("Escape");
+        await expect(app.locator("#inline-editor")).toBeHidden();
+      }
+    });
+  }
+
+  test("a long label does not widen the editor past a 390 px screen", async ({ app }) => {
+    await placeNode(app, { width: 390, height: 844 }, "A", 195, 300);
+    await app.keyboard.press("r");
+    await app.keyboard.type("x".repeat(60));
+    await expectEditorInside(app);
+  });
+
+  test("a new node created at the edge gets an on-screen editor", async ({ app }) => {
+    await placeNode(app, { width: 390, height: 844 }, "A", 4, 4);
+    await app.keyboard.press("Tab");   // new child of the selected node
+    await expectEditorInside(app);
+  });
+});
+
+/** Boxes of every toolbar control. */
+function toolbarBoxes(app) {
+  return app.evaluate(() => {
+    const tb = document.getElementById("toolbar");
+    const t = tb.getBoundingClientRect();
+    const controls = [...tb.querySelectorAll("a, button, select")];
+    return {
+      vw: window.innerWidth,
+      scrollW: tb.scrollWidth, clientW: tb.clientWidth,
+      toolbar: { top: t.top, bottom: t.bottom },
+      canvasTop: document.getElementById("canvas-wrap").getBoundingClientRect().top,
+      items: controls.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { id: el.id || el.className, left: r.left, right: r.right, top: r.top, bottom: r.bottom, w: r.width };
+      }),
+    };
+  });
+}
+
+test.describe("the toolbar fits narrow screens (#40)", () => {
+  test("every control is fully visible at 390x844", async ({ app }) => {
+    await app.setViewportSize({ width: 390, height: 844 });
+    await app.waitForTimeout(100);
+    const b = await toolbarBoxes(app);
+    expect(b.items.length).toBe(6);
+    for (const it of b.items) {
+      expect(it.w, it.id).toBeGreaterThan(10);
+      expect(it.left, it.id).toBeGreaterThanOrEqual(0);
+      expect(it.right, `${it.id} right edge`).toBeLessThanOrEqual(b.vw);
+    }
+    expect(b.scrollW).toBeLessThanOrEqual(b.clientW);
+  });
+
+  test("the canvas starts below the wrapped toolbar and the network fills it", async ({ app }) => {
+    await app.setViewportSize({ width: 390, height: 844 });
+    await app.waitForTimeout(150);
+    const b = await toolbarBoxes(app);
+    expect(b.canvasTop).toBeGreaterThanOrEqual(b.toolbar.bottom - 0.5);
+    const m = await app.evaluate(() => {
+      const wrap = document.getElementById("canvas-wrap").getBoundingClientRect();
+      const c = document.querySelector("#network canvas");
+      const r = c.getBoundingClientRect();
+      return { wrapH: wrap.height, wrapW: wrap.width, canvasH: r.height, canvasW: r.width, bottom: wrap.bottom, vh: window.innerHeight };
+    });
+    expect(m.bottom).toBeLessThanOrEqual(m.vh + 0.5);
+    expect(Math.abs(m.canvasH - m.wrapH)).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.canvasW - m.wrapW)).toBeLessThanOrEqual(1);
+  });
+
+  for (const vp of [{ width: 1280, height: 800 }, { width: 1024, height: 768 }]) {
+    test(`desktop guard: the toolbar is a single row at ${vp.width}x${vp.height}`, async ({ app }) => {
+      await app.setViewportSize(vp);
+      await app.waitForTimeout(100);
+      const b = await toolbarBoxes(app);
+      const tops = new Set(b.items.map((i) => Math.round(i.top)));
+      // Items of different heights centre on one line; all must overlap the same row.
+      const rowTop = Math.max(...b.items.map((i) => i.top)), rowBottom = Math.min(...b.items.map((i) => i.bottom));
+      expect(rowTop).toBeLessThan(rowBottom);
+      expect(b.toolbar.bottom - b.toolbar.top).toBeLessThanOrEqual(50);
+      expect(tops.size).toBeGreaterThan(0);
+    });
+  }
+});

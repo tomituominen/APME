@@ -50,6 +50,7 @@
   #toolbar {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;   /* phone widths: wrap onto more rows instead of cutting off the curve dropdown (#40) */
     gap: 8px;
     padding: 8px 14px;
     background: transparent;
@@ -286,11 +287,15 @@
     font-weight: 500;
     font-family: inherit;
     outline: none;
-    min-width: 220px;
-    max-width: 480px;
+    /*  border-box so the cap below is the real outer width (the input's
+        default size made WebKit 412 px wide, past a 390 px phone screen);
+        534px is the old 480px content cap plus padding and border, so
+        desktop sizing is unchanged. Positioned by positionInlineEditor (#36). */
+    box-sizing: border-box;
+    min-width: 274px;
+    max-width: min(534px, calc(100vw - 16px));
     z-index: 20;
     box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5);
-    transform: translate(-50%, -50%);
     caret-color: #fff;
     text-align: center;
   }
@@ -1348,8 +1353,14 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
           commit. Both straight and bent edges share this formula now. */
       pos = network.canvasToDOM({ x: mid.x, y: mid.y + EDGE_LABEL_VADJUST });
     }
-    inlineEditor.style.left = pos.x + "px";
-    inlineEditor.style.top = pos.y + "px";
+    /*  Centre on the anchor, but keep the whole editor on-screen with the
+        same clamp the colour picker and note editor use (#36). That helper
+        takes a top-left point in window coordinates; pos is relative to the
+        canvas, which is also the editor's offset parent. */
+    var ed = inlineEditor;
+    var parent = ed.offsetParent;
+    var pb = parent ? parent.getBoundingClientRect() : { left: 0, top: 0 };
+    positionPopupAt(ed, pb.left + pos.x - ed.offsetWidth / 2, pb.top + pos.y - ed.offsetHeight / 2);
   }
 
   function showInlineEditor(nodeId, opts) {
