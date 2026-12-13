@@ -5018,9 +5018,12 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         it, or Delete there would delete the selected nodes. */
     var onButton = tag === "BUTTON" || tag === "A";
 
-    /*  Undo: Cmd/Ctrl+Z. Redo: Cmd/Ctrl+Shift+Z or Ctrl+Y. Not while typing,
-        so the label and note editors keep their own text undo. */
-    if (!typing && !e.altKey) {
+    /*  Undo: Cmd/Ctrl+Z. Redo: Cmd/Ctrl+Shift+Z or Ctrl+Y. Not in a text
+        field, so the label and note editors keep their own text undo. A
+        focused <select> (the curve dropdown) has no undo of its own, so
+        graph undo works there too. */
+    var textEntry = tag === "INPUT" || tag === "TEXTAREA";
+    if (!textEntry && !e.altKey) {
       var zKey = e.key === "z" || e.key === "Z";
       if (zKey && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();

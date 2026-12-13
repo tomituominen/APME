@@ -167,6 +167,17 @@ test.describe("each kind of edit is one undoable step", () => {
     await expectOneStep(app, () => app.keyboard.press("d"));
     await expectOneStep(app, () => app.locator("#curve-select").selectOption("linear"));
   });
+
+  test("undo and redo work while the curve dropdown still has focus (#13)", async ({ app }) => {
+    const sel = app.locator("#curve-select");
+    await sel.focus();
+    await sel.selectOption("linear");
+    await expect(sel).toBeFocused();
+    await app.keyboard.press(UNDO);
+    await expect(sel).toHaveValue("bumpX");
+    await app.keyboard.press(REDO);
+    await expect(sel).toHaveValue("linear");
+  });
 });
 
 // Races. These must not call state() between the two actions: exporting
