@@ -32,9 +32,45 @@ test("saving a note for a node deleted meanwhile adds no ghost node (#16)", asyn
   await expect(app.locator("#note-editor")).toBeVisible();
   await app.keyboard.type("hello");
   await app.evaluate((i) => window.__apme.nodes.remove(i), id);
-  await app.click("#note-editor button.save");
-  expect(await nodeCount(app)).toBe(2);
+  // The editor closes with its node (#17), so there is no Save to click.
   await expect(app.locator("#note-editor")).toBeHidden();
+  await app.keyboard.press("Enter");
+  expect(await nodeCount(app)).toBe(2);
+});
+
+test.describe("the note editor closes like the other popups (#17)", () => {
+  for (const button of ["save", "cancel"]) {
+    test(`Escape with focus on its ${button} button`, async ({ app }) => {
+      const id = await setup(app);
+      await app.keyboard.press("e");
+      await expect(app.locator("#note-editor textarea")).toBeFocused();
+      await app.keyboard.type("draft");
+      await app.focus(`#note-editor button.${button}`);
+      await app.keyboard.press("Escape");
+      await expect(app.locator("#note-editor")).toBeHidden();
+      expect(await app.evaluate((i) => window.__apme.nodes.get(i)._note || "", id)).toBe("");
+      expect(await nodeCount(app)).toBe(3);
+    });
+  }
+
+  test("when its node is deleted", async ({ app }) => {
+    const id = await setup(app);
+    await app.keyboard.press("e");
+    await expect(app.locator("#note-editor")).toBeVisible();
+    await app.evaluate((i) => window.__apme.nodes.remove(i), id);
+    await expect(app.locator("#note-editor")).toBeHidden();
+  });
+
+  test("the colour picker also closes when its node is deleted", async ({ app }) => {
+    await setup(app);
+    const p = await nodePagePos(app, "b");
+    await app.mouse.click(p.x, p.y, { button: "right" });
+    await expect(app.locator("#color-picker")).toBeVisible();
+    await app.evaluate(() => window.__apme.network.selectNodes(["b"]));
+    await app.keyboard.press("Delete");
+    expect(await app.evaluate(() => window.__apme.nodes.get("b"))).toBeNull();
+    await expect(app.locator("#color-picker")).toBeHidden();
+  });
 });
 
 test.describe("shortcuts keep working after toolbar clicks and popups (#18)", () => {

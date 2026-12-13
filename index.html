@@ -2184,9 +2184,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       /* Stop propagation so the document-level keydown handler doesn't run. */
       e.stopPropagation();
     }, true);
-    /* Escape is handled inside the textarea keydown above, so no doc-level
-       Escape here; just close on outside mousedown. */
-    registerPopupDismiss(function () { return noteEditor; }, hideNoteEditor);
+    /*  Escape also closes it when focus is on its Save/Cancel buttons (the
+        textarea handler above only sees keys typed in the textarea). */
+    registerPopupDismiss(function () { return noteEditor; }, hideNoteEditor, { escape: true });
     return noteEditor;
   }
 
@@ -5752,6 +5752,13 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
        dragEnd) positions. Hidden/closing tabs flush immediately. --- */
     nodes.on("*", scheduleAutosave);
     edges.on("*", scheduleAutosave);
+    /* --- A popup bound to a node closes when that node is deleted (Delete,
+       undo, New, Open), so it can't act on a node that is gone. --- */
+    nodes.on("remove", function (event, props) {
+      var gone = (props && props.items) || [];
+      if (colorPickerNodeId != null && gone.indexOf(colorPickerNodeId) !== -1) hideColorPicker();
+      if (noteEditorNodeId != null && gone.indexOf(noteEditorNodeId) !== -1) hideNoteEditor();
+    });
     /* --- Undo history: every key or pointer press starts a new action, so
        the previous one is recorded first (capture phase, before any handler
        changes the graph). See UNDO / REDO. --- */
