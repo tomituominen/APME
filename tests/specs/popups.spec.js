@@ -226,3 +226,72 @@ test.describe("keys that confirm an IME composition stay in the editor (#19)", (
     await expect(app.locator("#inline-editor")).toBeHidden();
   });
 });
+
+test.describe("popups open at their anchor and stay inside the canvas (#20)", () => {
+  const box = (app, sel) => app.evaluate((s) => {
+    const r = document.querySelector(s).getBoundingClientRect();
+    const c = document.getElementById("canvas-wrap").getBoundingClientRect();
+    return { l: r.left, t: r.top, r: r.right, b: r.bottom, cl: c.left, ct: c.top, cr: c.right, cb: c.bottom };
+  }, sel);
+  const inside = (r) => {
+    expect(r.l).toBeGreaterThanOrEqual(r.cl);
+    expect(r.t).toBeGreaterThanOrEqual(r.ct);
+    expect(r.r).toBeLessThanOrEqual(r.cr);
+    expect(r.b).toBeLessThanOrEqual(r.cb);
+  };
+  /** Pan so node `id` sits `dy` px below the centre of the canvas. */
+  const panTo = async (app, id, dy) => {
+    // vis-network notices a window resize late and then re-centres the view,
+    // which would undo the pan: wait until its canvas has the new size.
+    await app.waitForFunction(() => {
+      const c = document.querySelector("#network canvas");
+      return c && Math.abs(c.height / devicePixelRatio - document.getElementById("network").clientHeight) < 1;
+    });
+    await app.evaluate(([i, d]) => {
+      const n = window.__apme.network;
+      n.moveTo({ position: n.getPositions([i])[i], offset: { x: 0, y: d }, scale: 1, animation: false });
+    }, [id, dy]);
+    await app.waitForTimeout(100);
+  };
+
+  test("the colour picker opens at the click point", async ({ app }) => {
+    await setup(app);
+    const p = await nodePagePos(app, "a");
+    await app.mouse.click(p.x, p.y, { button: "right" });
+    const r = await box(app, "#color-picker");
+    expect(Math.abs(r.l - (p.x + 6))).toBeLessThan(2);
+    expect(Math.abs(r.t - (p.y + 6))).toBeLessThan(2);
+  });
+
+  for (const dy of [190, -190]) {
+    test(`the colour picker near the ${dy > 0 ? "bottom" : "top"} of a small window`, async ({ app }) => {
+      await app.setViewportSize({ width: 600, height: 500 });
+      await setup(app);
+      await panTo(app, "a", dy);
+      const p = await nodePagePos(app, "a");
+      await app.mouse.click(p.x, p.y, { button: "right" });
+      await expect(app.locator("#color-picker")).toBeVisible();
+      inside(await box(app, "#color-picker"));
+      await app.locator("#color-picker .note-action").click();
+      await expect(app.locator("#note-editor")).toBeVisible();
+      inside(await box(app, "#note-editor"));
+    });
+  }
+
+  test("the note editor (E) near the bottom of a small window", async ({ app }) => {
+    await app.setViewportSize({ width: 600, height: 500 });
+    await setup(app);
+    await panTo(app, "a", 190);
+    await app.keyboard.press("e");
+    await expect(app.locator("#note-editor")).toBeVisible();
+    inside(await box(app, "#note-editor"));
+  });
+
+  test("the export panel still opens under the Export button", async ({ app }) => {
+    await setup(app);
+    await app.click("#btn-export");
+    const b = await app.locator("#btn-export").boundingBox();
+    const r = await box(app, "#export-panel");
+    expect(Math.abs(r.t - (b.y + b.height + 6))).toBeLessThan(2);
+  });
+});

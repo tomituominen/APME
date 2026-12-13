@@ -1990,13 +1990,21 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     var w = el.offsetWidth || opts.fallbackW || 200;
     var h = el.offsetHeight || opts.fallbackH || 200;
     var vw = window.innerWidth, vh = window.innerHeight;
+    /*  The anchor is in window coordinates, but left/top are relative to the
+        popup's offset parent (#canvas-wrap, below the toolbar; none for the
+        position:fixed export panel). Clamp to the part of that parent that
+        is visible, since #canvas-wrap clips its children. */
+    var parent = el.offsetParent;
+    var box = parent ? parent.getBoundingClientRect() : { left: 0, top: 0, right: vw, bottom: vh };
+    var minX = Math.max(box.left, 0) + 8, maxX = Math.min(box.right, vw) - 8;
+    var minY = Math.max(box.top, 0) + 8, maxY = Math.min(box.bottom, vh) - 8;
     var px = clientX + offset, py = clientY + offset;
-    if (px + w > vw - 8) px = opts.flip ? clientX - w - offset : vw - w - 8;
-    if (py + h > vh - 8) py = opts.flip ? clientY - h - offset : vh - h - 8;
-    if (px < 8) px = 8;
-    if (py < 8) py = 8;
-    el.style.left = px + "px";
-    el.style.top = py + "px";
+    if (px + w > maxX) px = opts.flip ? clientX - w - offset : maxX - w;
+    if (py + h > maxY) py = opts.flip ? clientY - h - offset : maxY - h;
+    if (px < minX) px = minX;
+    if (py < minY) py = minY;
+    el.style.left = (px - box.left) + "px";
+    el.style.top = (py - box.top) + "px";
   }
 
   /*  Wire "click outside closes" (and, when opts.escape, also "Escape closes")
