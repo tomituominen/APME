@@ -171,7 +171,8 @@ test("the panel toggles, closes on Escape and remembers the theme", async ({ app
 test.describe("on a secure origin", () => {
   test.use({ origin: "http://localhost:4173" });
 
-  test("Copy puts the PNG on the clipboard", async ({ app, context }) => {
+  test("Copy puts the PNG on the clipboard", async ({ app, context, browserName }) => {
+    test.skip(browserName !== "chromium", "Playwright can only grant clipboard permissions in Chromium");
     await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: "http://localhost:4173" });
     await loadMermaid(app, SAMPLE, "sample-graph.md");
     const expected = await render(app, "dark");

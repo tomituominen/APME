@@ -195,7 +195,9 @@ test.describe("saved files keep their data intact", () => {
 });
 
 test.describe("content security policy", () => {
-  test.use({ allowedConsoleErrors: [/Content Security Policy/i] });
+  // The expected violations are logged as console errors: "Content Security
+  // Policy" in Chromium and WebKit, "Content-Security-Policy" in Firefox.
+  test.use({ allowedConsoleErrors: [/Content[- ]Security[- ]Policy/i] });
 
   test("the page can't reach the network", async ({ app }) => {
     // Hermetic: if the policy were missing, these requests would be aborted

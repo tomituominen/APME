@@ -103,7 +103,15 @@ async function newTab(context, origin = ORIGIN) {
 
 /** Load Mermaid text through the app's real importer. */
 async function loadMermaid(page, text, filename = "test.md") {
-  await page.evaluate(([t, f]) => window.__apme.loadMermaid(t, f), [text, filename]);
+  // The app fits the view in a 30 ms timer after loading. Wait for it: a
+  // timer with the same delay set afterwards always runs after it, even
+  // where the browser defers timers (Firefox and WebKit on CI ran it well
+  // over 150 ms late, moving the view under tests that had already
+  // computed where to click).
+  await page.evaluate(([t, f]) => {
+    window.__apme.loadMermaid(t, f);
+    return new Promise((done) => setTimeout(done, 30));
+  }, [text, filename]);
 }
 
 /** Page coordinates of a node's centre, for real mouse clicks. */

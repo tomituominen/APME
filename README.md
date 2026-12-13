@@ -264,14 +264,16 @@ internal state).
 ```bash
 cd tests
 npm install
-npx playwright install chromium   # one-time, downloads ~100 MB
-npm test
+npx playwright install chromium firefox webkit   # one-time browser downloads
+npm test                                         # all three engines
+npm test -- --project=chromium                   # or just one
 ```
 
 It covers the Mermaid round-trip (positions, bends, notes, colours, curve,
 direction), solid/dotted edge handling, auto-save and crash recovery, and
 collision-free auto layout. Run it before committing changes to `index.html`;
-GitHub Actions also runs it on every push to `main` and on pull requests.
+GitHub Actions also runs it on every push to `main` and on pull requests, in
+Chromium and Firefox on Linux and in WebKit (Safari's engine) on macOS.
 
 ## License
 
