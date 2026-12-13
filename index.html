@@ -503,19 +503,19 @@
     <button id="btn-open" title="Open graph: pick a Mermaid .md/.mmd file">Open</button>
     <button id="btn-save" title="Save graph (⌘/Ctrl+S): choose a filename; overwrites the opened file where supported. Shift adds Save As.">Save</button>
     <button id="btn-export" title="Export the whole graph as a PNG image (download or copy)" aria-haspopup="dialog">Export</button>
-    <select id="curve-select" title="Line curve style written into the saved Mermaid diagram (the editor preview is unaffected)"></select>
+    <select id="curve-select" aria-label="Line curve style" title="Line curve style written into the saved Mermaid diagram (the editor preview is unaffected)"></select>
     <input id="file-input" type="file" accept=".md,.mmd,.mermaid,text/markdown,text/plain">
   </div>
   <div id="canvas-wrap">
-    <div id="network"></div>
+    <div id="network" role="application" aria-label="Attack path map canvas" aria-describedby="shortcut-hint"></div>
     <div id="empty-hint">
       Empty canvas.<br>
       Press <strong>N</strong> to add a node, <strong>Tab</strong> to start a chain, or <strong>Open</strong> to load a Mermaid .md/.mmd file.
     </div>
-    <input id="inline-editor" type="text" spellcheck="false" autocomplete="off" placeholder="label…">
+    <input id="inline-editor" type="text" spellcheck="false" autocomplete="off" placeholder="label…" aria-label="Label">
     <div id="color-picker" class="hidden" role="menu" aria-label="Pick node colour or add a note"></div>
     <div id="note-editor" class="hidden" role="dialog" aria-label="Add a note to the node">
-      <textarea placeholder="Type a note (Enter saves, Shift+Enter = newline)..."></textarea>
+      <textarea aria-label="Note" placeholder="Type a note (Enter saves, Shift+Enter = newline)..."></textarea>
       <div class="actions">
         <button type="button" class="cancel">Cancel</button>
         <button type="button" class="save">Save</button>
@@ -536,7 +536,7 @@
     <div id="shortcut-hint">
       <span class="kbd">N</span> new node &nbsp; <span class="kbd">Tab</span> chain &nbsp; <span class="kbd">Enter</span> sibling &nbsp; <span class="kbd">C</span> connect &nbsp; <span class="kbd">E</span> note &nbsp; <span class="kbd">←↑→↓</span> move &nbsp; <span class="kbd">R</span> rename &nbsp; <span class="kbd">Del</span> remove &nbsp; <span class="kbd">D</span> flip direction &nbsp; <span class="kbd">A</span> auto layout &nbsp; <span class="kbd">F</span> fit &nbsp; <span class="kbd">⌘/Ctrl+Z</span> undo &nbsp; <span class="kbd">drag line</span> bend &nbsp; <span class="kbd">dbl-click line</span> dotted &nbsp; <span class="kbd">right-click</span> node = colour / line = label
     </div>
-    <div id="status"></div>
+    <div id="status" role="status" aria-live="polite" aria-atomic="true"></div>
   </div>
 </div>
 <script>
@@ -841,6 +841,13 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     }, ch ? TAB_PING_MS : 0);
   }
 
+  function focusCanvasRegion() {
+    /*  vis-network makes its own container (.vis-network, tabindex 0) the
+        focusable canvas; fall back to #network before it is built. */
+    var net = document.querySelector("#network .vis-network") || document.getElementById("network");
+    if (net) { try { net.focus(); } catch (e) {} }
+  }
+
   /*  Non-blocking crash-recovery prompt: a small banner (NOT a modal) offering
       to restore a draft that survived from a previous session. Built with
       textContent for the dynamic bits (filename/time) so a crafted filename
@@ -852,6 +859,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
     var bar = document.createElement("div");
     bar.id = "recovery-banner";
+    /*  role=alert makes screen readers announce the banner when it appears
+        (#39); the label gives it a name once they reach it. */
+    bar.setAttribute("role", "alert");
+    bar.setAttribute("aria-label", "Crash recovery");
 
     var msg = document.createElement("div");
     msg.className = "rb-msg";
@@ -875,7 +886,17 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     bar.appendChild(discard);
     document.body.appendChild(bar);
 
-    function close() { if (bar.parentNode) bar.parentNode.removeChild(bar); }
+    /*  The buttons are removed with the banner, which would drop focus to the
+        page body (#37). Hand it to the canvas region instead: graph shortcuts
+        work there (a focused button would block them) and it is where the
+        restored map lives. Only when focus was in the banner or nowhere, so
+        a user who moved on (e.g. into the label editor) isn't yanked back. */
+    function close() {
+      var a = document.activeElement;
+      var hadFocus = !a || a === document.body || bar.contains(a);
+      if (bar.parentNode) bar.parentNode.removeChild(bar);
+      if (hadFocus) focusCanvasRegion();
+    }
     restore.addEventListener("click", function () {
       /*  The banner doesn't block, so there may be new work by now; loading
           the draft would replace it for good (history resets). */
@@ -1200,6 +1221,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
   function flashStatus(msg, opts) {
     var el = document.getElementById("status");
+    /*  #status is a polite live region (#39): setting textContent replaces
+        its text node, which screen readers announce. Clearing it later is
+        silent, so the empty state never speaks. */
     el.textContent = msg;
     el.classList.add("show");   /* slide up + fade in (see #status CSS) */
     if (statusTimer) { clearTimeout(statusTimer); statusTimer = null; }
@@ -1378,6 +1402,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     closePopupsExcept(null);
 
     inlineEditorTarget = { type: "node", id: nodeId };
+    ed.setAttribute("aria-label", "Node label");   /* says what it edits (#39) */
     inlineEditorIsNew = !!opts.isNew;
     inlineEditorOriginalLabel = n.label || "";
     ed.value = inlineEditorIsNew ? "" : (n.label || "");
@@ -1411,6 +1436,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     closePopupsExcept(null);
 
     inlineEditorTarget = { type: "edge", id: edgeId };
+    ed.setAttribute("aria-label", "Line label");
     inlineEditorIsNew = false;
     inlineEditorOriginalLabel = e.label || "";
     ed.value = e.label || "";
@@ -1858,6 +1884,11 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       this for every swatch. Neutrals (slate / grey / black) are achromatic
       and left as-is. Green/blue chroma is gamut-clamped to the sRGB maximum
       at their lightness. */
+  var PALETTE_NAMES = {
+    "#2d4a63": "Slate blue (default)", "#b3434a": "Red", "#b35c00": "Orange",
+    "#877200": "Yellow", "#008038": "Green", "#156dbc": "Blue",
+    "#6a737d": "Grey", "#2a2a2a": "Black"
+  };
   var PALETTE = [
     "#2d4a63", // default (slate-blue) - neutral
     "#b3434a", // red    - OKLCH L .538, C .146 (brand anchor)
@@ -2044,6 +2075,25 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     if (el && a && a !== document.body && el.contains(a)) a.blur();
   }
 
+  /*  Dialog pattern (#37): a popup remembers what had focus when it opened
+      and gives focus back there when closed with Escape, instead of letting
+      it drop to the page body. Nothing is remembered when focus was on the
+      body (opened by mouse from the toolbar, or by a bare-letter shortcut);
+      focus then stays on the body as before, which keeps the graph shortcuts
+      working and never parks focus on a toolbar button after a mouse click
+      (see the mousedown handler on #toolbar). */
+  var popupOpeners = new WeakMap();
+  function rememberOpener(popup) {
+    var a = document.activeElement;
+    if (a && a !== document.body && !popup.contains(a)) popupOpeners.set(popup, a);
+    else popupOpeners.delete(popup);
+  }
+  function restoreOpenerFocus(popup) {
+    var t = popupOpeners.get(popup);
+    popupOpeners.delete(popup);
+    if (t && t.isConnected && t.offsetParent !== null) { try { t.focus(); } catch (e) {} }
+  }
+
   /*  Only one popup at a time: opening one (often from the keyboard, where
       no outside click closes the others) hides the rest. `keep` is the popup
       being opened, or null when the inline label editor opens. Opening any
@@ -2094,6 +2144,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         var el = getEl();
         if (e.key === "Escape" && !isImeKey(e) && el && !el.classList.contains("hidden")) {
           hide();
+          restoreOpenerFocus(el);
           e.stopPropagation();
         }
       }, true);
@@ -2112,14 +2163,20 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       sw.type = "button";
       sw.className = "swatch";
       sw.style.background = hex;
-      sw.title = hex;
+      var cname = PALETTE_NAMES[hex] || hex;
+      sw.title = cname + " (" + hex + ")";
       sw.setAttribute("data-color", hex);
-      sw.setAttribute("aria-label", "Colour " + hex);
+      /*  Inside role=menu the items need menuitem roles; menuitemradio +
+          aria-checked exposes the current colour (set in showColorPicker),
+          and a plain name beats a hex string for screen readers (#39). */
+      sw.setAttribute("role", "menuitemradio");
+      sw.setAttribute("aria-checked", "false");
+      sw.setAttribute("aria-label", cname);
       sw.addEventListener("click", function (e) {
         e.stopPropagation();
         if (colorPickerNodeId) {
           setNodeColor(colorPickerNodeId, hex);
-          flashStatus("Set colour " + hex);
+          flashStatus("Set colour " + (PALETTE_NAMES[hex] || hex));
         }
         hideColorPicker();
       });
@@ -2129,6 +2186,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         master is excluded (its shape is fixed to circle). */
     var shapeRow = document.createElement("div");
     shapeRow.className = "shape-row";
+    shapeRow.setAttribute("role", "group");
+    shapeRow.setAttribute("aria-label", "Shape");
     [
       { shape: "box",      glyph: "▭", title: "Box" },
       { shape: "database", glyph: "⛁", title: "Database (cylinder)" },
@@ -2140,6 +2199,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       btn.textContent = s.glyph;
       btn.title = s.title;
       btn.setAttribute("data-shape", s.shape);
+      btn.setAttribute("role", "menuitemradio");
+      btn.setAttribute("aria-checked", "false");
       btn.setAttribute("aria-label", s.title);
       btn.addEventListener("click", function (e) {
         e.stopPropagation();
@@ -2160,6 +2221,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     noteBtn.className = "note-action";
     noteBtn.textContent = "Note";
     noteBtn.title = "Add a hover note to this node";
+    noteBtn.setAttribute("role", "menuitem");
     noteBtn.setAttribute("aria-label", "Add a note");
     noteBtn.addEventListener("click", function (e) {
       e.stopPropagation();
@@ -2177,6 +2239,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     var cp = ensureColorPicker();
     if (!cp) return;
     closePopupsExcept(cp);
+    rememberOpener(cp);
     colorPickerNodeId = nodeId;
     /* Reveal first so we can measure. */
     cp.classList.remove("hidden");
@@ -2186,11 +2249,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     var buttons = cp.querySelectorAll("button.swatch");
     for (var i = 0; i < buttons.length; i++) {
       var b = buttons[i];
-      if (current && b.getAttribute("data-color").toLowerCase() === String(current).toLowerCase()) {
-        b.classList.add("active");
-      } else {
-        b.classList.remove("active");
-      }
+      var isCur = !!current && b.getAttribute("data-color").toLowerCase() === String(current).toLowerCase();
+      b.classList.toggle("active", isCur);
+      b.setAttribute("aria-checked", isCur ? "true" : "false");
     }
     /*  Shape row: hidden for the master (its shape is fixed); for regular
         nodes, highlight the active shape. A node with no explicit shape is
@@ -2204,8 +2265,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         var curShape = nodeApmShape(nd);
         var sbtns = shapeRow.querySelectorAll("button.shape-action");
         for (var j = 0; j < sbtns.length; j++) {
-          if (sbtns[j].getAttribute("data-shape") === curShape) sbtns[j].classList.add("active");
-          else sbtns[j].classList.remove("active");
+          var isShape = sbtns[j].getAttribute("data-shape") === curShape;
+          sbtns[j].classList.toggle("active", isShape);
+          sbtns[j].setAttribute("aria-checked", isShape ? "true" : "false");
         }
       }
     }
@@ -2258,6 +2320,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       if (e.key === "Escape") {
         e.preventDefault(); e.stopPropagation();
         hideNoteEditor();
+        restoreOpenerFocus(noteEditor);
         return;
       }
       if (e.key === "Enter") {
@@ -2287,8 +2350,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     var n = nodes.get(nodeId);
     if (!n) return;
     closePopupsExcept(ed);
+    rememberOpener(ed);
     noteEditorNodeId = nodeId;
     var ta = ed.querySelector("textarea");
+    ta.setAttribute("aria-label", "Note for " + (n.label ? '"' + String(n.label).replace(/\s+/g, " ") + '"' : "node"));
     ta.value = typeof n._note === "string" ? n._note : "";
     ed.classList.remove("hidden");
     /* Clamp to the viewport edge (no flip) so the wider editor stays put. */
@@ -3975,12 +4040,14 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         try { localStorage.setItem(EXPORT_THEME_KEY, r.value); } catch (e) {}   /* per-viewer convenience */
       });
     });
-    exportPanel.querySelector(".ep-download").addEventListener("click", function () {
+    exportPanel.querySelector(".ep-download").addEventListener("click", function (ev) {
       hideExportPanel();
+      if (ev.detail === 0) restoreOpenerFocus(exportPanel);   /* keyboard activation (#37) */
       exportImage(chosenExportTheme(), "download");
     });
-    exportPanel.querySelector(".ep-copy").addEventListener("click", function () {
+    exportPanel.querySelector(".ep-copy").addEventListener("click", function (ev) {
       hideExportPanel();
+      if (ev.detail === 0) restoreOpenerFocus(exportPanel);   /* keyboard activation (#37) */
       exportImage(chosenExportTheme(), "copy");
     });
     registerPopupDismiss(function () { return exportPanel; }, hideExportPanel, { escape: true });
@@ -3991,6 +4058,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     var el = ensureExportPanel();
     if (!el) return;
     closePopupsExcept(el);
+    rememberOpener(el);
     var pref = exportThemePref();
     el.querySelectorAll('input[name="export-theme"]').forEach(function (r) { r.checked = (r.value === pref); });
     el.classList.remove("hidden");

@@ -99,6 +99,13 @@ panning and zooming aren't steps. Inside the label and note editors,
 ⌘/Ctrl+Z undoes your typing instead. New, Open and crash recovery start a
 fresh history; it's kept in memory only, not saved with the file.
 
+Screen readers: status messages ("Set colour Red", "Undo") are announced, the
+recovery banner is announced when it appears, and the colour picker, label
+and note editors have accessible names. Closing the Export panel, colour
+picker or note editor with **Esc** returns focus to where it was; the
+recovery banner hands focus to the canvas. The graph itself is drawn on a
+canvas and can't be read node by node.
+
 ### Mouse gestures
 
 - **Scroll wheel / two-finger trackpad scroll**: pan the map, up, down, left
