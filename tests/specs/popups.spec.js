@@ -82,3 +82,36 @@ test.describe("shortcuts keep working after toolbar clicks and popups (#18)", ()
     expect(await nodeCount(app)).toBe(4);
   });
 });
+
+test.describe("graph keys are ignored while a button or link has focus (#15)", () => {
+  const graphState = (app) => app.evaluate(() => ({
+    nodes: window.__apme.nodes.length,
+    edges: window.__apme.edges.length,
+    selected: window.__apme.network.getSelectedNodes(),
+  }));
+
+  for (const sel of ["#btn-new", "#btn-open", "#btn-save", "#btn-export", "a.brand"]) {
+    test(`on ${sel}`, async ({ app }) => {
+      await setup(app);
+      const before = await graphState(app);
+      // Keep the brand link from opening a tab on Enter.
+      await app.evaluate(() => document.querySelector("a.brand").addEventListener("click", (e) => e.preventDefault()));
+      for (const key of ["Delete", "Backspace", "ArrowLeft", "Enter", "Tab"]) {
+        await app.focus(sel);
+        await app.keyboard.press(key);
+        expect(await graphState(app), `${key} on ${sel}`).toEqual(before);
+      }
+      await expect(app.locator("#inline-editor")).toBeHidden();
+    });
+  }
+
+  test("on the Export panel's Download button", async ({ app }) => {
+    await setup(app);
+    const before = await graphState(app);
+    await app.click("#btn-export");
+    await expect(app.locator("#export-panel .ep-download")).toBeFocused();
+    await app.keyboard.press("Delete");
+    await app.keyboard.press("Backspace");
+    expect(await graphState(app)).toEqual(before);
+  });
+});

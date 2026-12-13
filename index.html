@@ -4781,9 +4781,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
     var tag = document.activeElement && document.activeElement.tagName;
     var typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
-    /* Toolbar buttons keep focus after a click; don't let Enter/Space there
-       trigger graph actions. */
-    var onButton = tag === "BUTTON";
+    /*  A focused button or link (toolbar, popups, recovery banner) owns
+        Enter/Space/Tab and the rest: graph shortcuts must not fire behind
+        it, or Delete there would delete the selected nodes. */
+    var onButton = tag === "BUTTON" || tag === "A";
 
     /*  Undo: Cmd/Ctrl+Z. Redo: Cmd/Ctrl+Shift+Z or Ctrl+Y. Not while typing,
         so the label and note editors keep their own text undo. */
@@ -4802,7 +4803,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     }
 
     /* Tab: chain a new node off the selected one (or create the first node). */
-    if (e.key === "Tab" && !typing) {
+    if (e.key === "Tab" && !typing && !onButton) {
       if (!network) return;
       var sel = network.getSelection();
       if (sel && sel.nodes.length === 1) {
@@ -4931,7 +4932,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     }
 
     /* Arrow keys: move selection to the spatially nearest neighbour. */
-    if (!typing && (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown")) {
+    if (!typing && !onButton && (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown")) {
       if (!network || nodes.length === 0) return;
       e.preventDefault();
       var dirMap = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
@@ -4939,7 +4940,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       return;
     }
 
-    if (typing) return;
+    if (typing || onButton) return;
 
     if (e.key === "Delete" || e.key === "Backspace") {
       if (!network) return;
