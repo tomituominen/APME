@@ -1,0 +1,40 @@
+// Save/load edge cases found in the bug sweep (one test per GitHub issue).
+// Each loads a file, saves it, reloads the saved text and checks that
+// nothing changed or went missing.
+const { test, expect, loadMermaid } = require("../helpers/app");
+
+const save = (page) => page.evaluate(() => window.__apme.exportMermaid());
+
+/** Labels, dotted style and bends of every edge, in file order. */
+function edgeState(page) {
+  return page.evaluate(() => {
+    const A = window.__apme;
+    return A.edges.get().map((e) => ({
+      label: e.label || "",
+      dotted: A.edgeIsDotted(e),
+      bend: e._bend ? [+e._bend.u.toFixed(2), +e._bend.v.toFixed(2)] : null,
+    }));
+  });
+}
+
+const PARALLEL = [
+  "flowchart LR",
+  '  a["A"]',
+  '  b["B"]',
+  '  a ---|"one"| b',
+  '  a ---|"two"| b',
+  '  a -.-|"three"| b',
+].join("\n");
+
+test("parallel edges keep their own bends through save and reload (#1)", async ({ app }) => {
+  await loadMermaid(app, PARALLEL);
+  // Bend the middle edge only, then all three differently.
+  for (const bends of [[null, [0.2, 0.4], null], [[0.1, 0.2], [0.2, 0.4], [0.3, 0.6]]]) {
+    await app.evaluate((bs) => {
+      const A = window.__apme;
+      A.edges.get().forEach((e, i) => A.edges.update({ id: e.id, _bend: bs[i] ? { u: bs[i][0], v: bs[i][1] } : null }));
+    }, bends);
+    await loadMermaid(app, await save(app));
+    expect((await edgeState(app)).map((e) => e.bend)).toEqual(bends);
+  }
+});

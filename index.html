@@ -4063,18 +4063,18 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         meta.notes[n.id] = n._note;
       }
     });
+    /*  Key bends by `from|to|index` so parallel edges between the same pair
+        of nodes don't collide. Index is the edge's position within its
+        from→to bucket, counted in the same order the edge lines are
+        written, which is the order the importer counts them back in. */
+    var bendBucket = Object.create(null);
     edges.forEach(function (e) {
+      var bucketKey = e.from + "|" + e.to;
+      var idx = bendBucket[bucketKey] || 0;
+      bendBucket[bucketKey] = idx + 1;
       if (e._bend && typeof e._bend.u === "number" && typeof e._bend.v === "number"
           && isFinite(e._bend.u) && isFinite(e._bend.v)) {
-        /*  Key by `from|to|index` so parallel edges between the same pair
-            of nodes don't collide. Index is the edge's position within
-            its from→to bucket. */
-        var idx = 0;
-        edges.forEach(function (other) {
-          if (other.id === e.id) return;
-          if (other.from === e.from && other.to === e.to) idx++;
-        });
-        var key = e.from + "|" + e.to + (idx > 0 ? "|" + idx : "");
+        var key = bucketKey + (idx > 0 ? "|" + idx : "");
         meta.bends[key] = [Number(e._bend.u.toFixed(4)), Number(e._bend.v.toFixed(4))];
       }
     });
