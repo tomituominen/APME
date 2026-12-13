@@ -866,6 +866,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
     function close() { if (bar.parentNode) bar.parentNode.removeChild(bar); }
     restore.addEventListener("click", function () {
+      /*  The banner doesn't block, so there may be new work by now; loading
+          the draft would replace it for good (history resets). */
+      if (hasUnsavedChanges() &&
+          !window.confirm("Replace your current unsaved map with the recovered draft?")) return;
       loadMermaid(draft.mermaid, draft.filename || undefined);
       if (draft.filename) lastFilename = draft.filename;
       /* Recovered work isn't in a file yet; keep it 'unsaved' so the

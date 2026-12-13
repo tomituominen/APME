@@ -135,3 +135,25 @@ test("the offered draft survives new edits until Restore or Discard (#12)", asyn
   await expect(app.locator("#recovery-banner")).toBeVisible();
   expect((await drafts(app)).length).toBe(2);
 });
+
+test("Restore asks before replacing new unsaved work (#11)", async ({ app }) => {
+  await makeDirtyDraft(app, "CRASHED");
+  await reload(app);
+  const banner = app.locator("#recovery-banner");
+  await expect(banner).toBeVisible();
+  await app.keyboard.press("n");
+  await typeLabel(app, "Fresh");
+
+  const asked = [];
+  onDialog(app, (d) => { asked.push(d.message()); return d.dismiss(); });
+  await banner.locator("button.rb-primary").click();
+  expect(asked).toEqual(["Replace your current unsaved map with the recovered draft?"]);
+  const labels = () => app.evaluate(() => window.__apme.nodes.get().map((n) => n.label));
+  expect(await labels(), "kept on Cancel").toEqual(["Fresh"]);
+  await expect(banner).toBeVisible();
+
+  onDialog(app, (d) => d.accept());
+  await banner.locator("button.rb-primary").click();
+  expect(await labels()).toContain("CRASHED");
+  await expect(banner).toBeHidden();
+});
