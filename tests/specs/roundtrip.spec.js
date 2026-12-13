@@ -125,3 +125,21 @@ test("the curve comes from the file being opened, never the previous one (#7)", 
   expect(await curve()).toBe("bumpX");
   expect(await app.evaluate(() => window.__apme.hasUnsavedChanges())).toBe(false);
 });
+
+test("a plain file's flowchart LR header is honoured (#24)", async ({ app }) => {
+  const dir = async () => (/^flowchart (\w+)$/m.exec(await save(app)) || [])[1];
+  const body = '\n  a(("Root"))\n  b["B"]\n  a --- b';
+  await loadMermaid(app, "flowchart LR" + body);
+  expect(await dir()).toBe("LR");
+  // Root on the left in LR.
+  const lr = await app.evaluate(() => window.__apme.network.getPositions(["a", "b"]));
+  expect(lr.a.x).toBeLessThan(lr.b.x);
+
+  for (const [header, expected] of [["graph RL", "RL"], ["graph TD", "RL"], ["flowchart BT", "RL"]]) {
+    await loadMermaid(app, header + body);
+    expect(await dir(), header).toBe(expected);
+  }
+  // APM-DATA's direction wins over the header.
+  await loadMermaid(app, 'flowchart RL\n%% APM-DATA: {"v":1,"dir":"LR"}' + body);
+  expect(await dir()).toBe("LR");
+});

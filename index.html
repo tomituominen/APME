@@ -4810,8 +4810,13 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     /*  Apply APM-DATA metadata: layout direction, positions (which also
         pin the affected nodes), per-edge bends, and per-node hover notes. */
     var pinIds = [];
+    /*  Direction: APM-DATA's if present, else the file's own `flowchart LR` /
+        `RL` header, else the default. The editor lays maps out horizontally
+        only, so TB/TD/BT headers get the default too. Never the previous
+        file's direction. */
+    var dir = meta && (meta.dir === "LR" || meta.dir === "RL") ? meta.dir : parsed.dir;
+    layoutDirection = dir === "LR" ? "LR" : "RL";
     if (meta) {
-      if (meta.dir === "LR" || meta.dir === "RL") layoutDirection = meta.dir;
 
       if (meta.pos) {
         Object.keys(meta.pos).forEach(function (id) {
