@@ -4562,7 +4562,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         underscores/hyphens). Must start with a letter or digit so a stray
         hyphen at the front isn't read as part of an id. */
     var ID = "[A-Za-z0-9][A-Za-z0-9_-]*";
-    var QSTR = '"((?:[^"\\\\]|\\\\.)*)"';
+    /*  Quoted label. Mermaid has no backslash escapes (a quote inside a
+        label is written #quot;, see escapeMermaid), so a `"` always ends it
+        and a label may end in a backslash. */
+    var QSTR = '"([^"]*)"';
 
     var reDir    = /^\s*(?:flowchart|graph)\s+(LR|RL|TB|BT|TD)\s*$/i;
     var reCircle = new RegExp("^\\s*(" + ID + ")\\s*\\(\\(" + QSTR + "\\)\\)\\s*$");

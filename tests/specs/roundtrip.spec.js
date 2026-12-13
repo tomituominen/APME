@@ -46,3 +46,20 @@ test("dotted style lands on the right parallel edge (#2)", async ({ app }) => {
   await loadMermaid(app, await save(app));
   expect((await edgeState(app)).map((e) => [e.label, e.dotted])).toEqual(expected);
 });
+
+test("labels ending in a backslash survive save and reload (#3)", async ({ app }) => {
+  await loadMermaid(app, 'flowchart LR\n  a(("x"))\n  b["y"]\n  c[("z")]\n  a --- b\n  b --- c');
+  await app.evaluate(() => {
+    const A = window.__apme;
+    A.nodes.update([{ id: "a", label: "C:\\dir\\" }, { id: "b", label: "box\\" }, { id: "c", label: "db \\ \\" }]);
+    A.edges.update({ id: A.edges.getIds()[0], label: "p\\" });
+  });
+  const first = await save(app);
+  await loadMermaid(app, first);
+  const labels = await app.evaluate(() => ({
+    nodes: window.__apme.nodes.get().map((n) => n.label),
+    edge: window.__apme.edges.get()[0].label,
+  }));
+  expect(labels).toEqual({ nodes: ["C:\\dir\\", "box\\", "db \\ \\"], edge: "p\\" });
+  expect(await save(app)).toBe(first);
+});
