@@ -157,3 +157,11 @@ test("Restore asks before replacing new unsaved work (#11)", async ({ app }) => 
   expect(await labels()).toContain("CRASHED");
   await expect(banner).toBeHidden();
 });
+
+test("saving drops the draft straight away (#14)", async ({ app }) => {
+  await makeDirtyDraft(app);
+  expect(await draft(app)).not.toBeNull();
+  onDialog(app, (d) => (d.type() === "prompt" ? d.accept("saved.md") : d.dismiss()));
+  await Promise.all([app.waitForEvent("download"), app.locator("#btn-save").click()]);
+  expect(await draft(app)).toBeNull();
+});

@@ -4426,6 +4426,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
             fileHandle = h;
             lastFilename = h.name || lastFilename;
             lastSavedSignature = md;   /* graph now matches what's on disk */
+            flushAutosave();           /* ...so drop the draft now */
             flashStatus("Saved " + lastFilename + " (" + nodes.length + " nodes, " + edges.length + " edges)");
           })
           .catch(function (err) {
@@ -4450,6 +4451,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     lastFilename = name;
     downloadBlob(new Blob([md], { type: "text/markdown" }), name);
     lastSavedSignature = md;   /* graph now matches the downloaded file */
+    flushAutosave();           /* ...so drop the draft now */
     flashStatus("Saved " + name + " (" + nodes.length + " nodes, " + edges.length + " edges)");
   }
 
