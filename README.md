@@ -210,17 +210,18 @@ viewport, **A** runs auto layout (un-pin everything, reflow, fit).
 ## Auto-save & crash recovery
 
 The working graph is continuously mirrored to the browser's `localStorage`, so
-a crash, an accidental tab close, or a power loss can't destroy unsaved work;
-there's nothing to switch on.
+a crash, an accidental tab close, or a power loss costs you at most about a
+second of unsaved work; there's nothing to switch on.
 
 - The draft is written ~0.8 s after any change (and flushed immediately when
   the tab is hidden or closed), so at most about a second of work is ever at
   risk. The payload is the exact same Mermaid text **Save** writes, so a
   recovered draft is loss-free (positions, bends, notes, colours, curve, and
   direction all survive).
-- A draft is kept **only while there are unsaved changes**. The moment the
-  graph matches the last Save/Open/New, the draft is dropped, so a stale draft
-  never shadows a file you've already saved.
+- A draft is kept **only while there are unsaved changes**. Saving drops it
+  at once, and so does getting back to the saved state another way (undo, for
+  example) within about a second, so a stale draft never shadows a file you've
+  already saved. An emptied map counts as unsaved, so its last draft is kept.
 - Each tab keeps its own draft, so working in one tab never deletes or
   overwrites another tab's unsaved work.
 - On the next launch, if a closed or crashed tab left a draft, a small banner

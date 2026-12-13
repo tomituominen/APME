@@ -605,7 +605,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
      Data model (vis-network DataSets, with APM-specific fields prefixed "_"):
        node  { id, label, shape:"circle"|"box", color, _note?, _pinned? }
-       edge  { id, from, to, dashes?, _bend?:{x,y} }
+       edge  { id, from, to, dashes?, _bend?:{u,v} }
      Persistence: a single "%% APM-DATA: {json}" comment inside the Mermaid
      block carries the things plain Mermaid can't express: absolute node
      positions, parametric edge bends, and hover notes. The rest of the block
@@ -651,7 +651,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   /* ===========================================================================
      AUTO-SAVE & CRASH RECOVERY
      The working graph is mirrored to localStorage so a browser crash, an
-     accidental tab close, or power loss can't lose unsaved work.
+     accidental tab close, or power loss costs at most about a second of
+     unsaved work.
 
      - Payload = exportMermaid() (byte-for-byte what Save writes) so a
        recovered draft round-trips losslessly (positions, bends, notes,
@@ -1056,15 +1057,14 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   var currentSelectedNode = null;
   var prevSelectedNode = null;
 
-  /*  "Edge add" mode: set by pressing E with a node selected. The next
-      click on a different node completes the gesture and creates the edge;
-      click empty or Esc cancels. */
+  /*  Connect mode: the source node armed by pressing C (see Section 2). */
   var edgeAddSource = null;
 
   /* ===========================================================================
      SECTION 2 · EDGE-ADD GESTURE (press C)
      A two-step "connect" mode: pressing C arms a source node, then the next
-     click on a different node draws the edge. Esc or an empty click cancels.
+     click on a different node draws the edge. Esc, an empty click, deleting
+     the source, or opening an editor or popup cancels.
      =========================================================================== */
 
   function startEdgeAdd(sourceId) {
@@ -1971,8 +1971,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   }
 
   /* ---------- Shared right-click popup helpers ----------
-     The three coordinate-anchored popups (colour, note, edge-style) share the
-     same two pieces of plumbing, factored out here. */
+     Plumbing shared by the popups (colour picker, note editor, export
+     panel): focus release, one-at-a-time, positioning, and dismissal. */
 
   /*  Place `el` near (clientX, clientY) while keeping it fully on-screen.
       opts.offset nudges the popup away from the anchor point. opts.flip:true
@@ -2310,8 +2310,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
      Click-and-hold anywhere on an edge, then drag: the cursor becomes the
      control point of a quadratic Bezier between the endpoints, so the line
      adopts a single smooth curvature that adjusts as you move. The data
-     model is `e._bend = { x, y }` storing the control-point position in
-     canvas coords. There is no extra node and no kink, just one curve.
+     model is `e._bend = { u, v }`, the control point relative to the edge
+     (see Persistence below); paramToAbs turns it into canvas coords when
+     drawing. There is no extra node and no kink, just one curve.
 
      We render bent edges ourselves in vis-network's `afterDrawing` hook
      (vis-network's straight-line draw is suppressed by setting the per-edge
@@ -4025,14 +4026,14 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         a keyboard nav, or our own programmatic selectNodes. trackSelection
         is idempotent. */
     network.on("click", function (params) {
-      /*  If "add edge" mode is active, route the click to that gesture and
+      /*  If connect mode is active, route the click to that gesture and
           DON'T update selection history (so the source stays "current" in
           our records and the target click doesn't pollute prev/current). */
       if (edgeAddSource) {
         if (params && params.nodes && params.nodes.length === 1) {
           completeEdgeAdd(params.nodes[0]);
         } else {
-          cancelEdgeAdd("Edge add cancelled.");
+          cancelEdgeAdd("Connect cancelled.");
         }
         return;
       }
@@ -5150,9 +5151,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       }
     }
 
-    /*  C: enter "connect" mode. The next click on a node connects from
-        the currently-selected source to that target. Esc or click empty
-        cancels. */
+    /*  C: enter connect mode. The next click on a node connects from the
+        currently-selected source to that target (see Section 2). */
     if (!typing && !onButton && !e.ctrlKey && !e.metaKey && !e.altKey
         && (e.key === "c" || e.key === "C") && network) {
       var seSel = network.getSelection();
@@ -5190,10 +5190,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       return;
     }
 
-    /* Esc: cancel an in-progress edge add. */
+    /* Esc: cancel connect mode. */
     if (!typing && e.key === "Escape" && edgeAddSource) {
       e.preventDefault();
-      cancelEdgeAdd("Edge add cancelled.");
+      cancelEdgeAdd("Connect cancelled.");
       return;
     }
 
