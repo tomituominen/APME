@@ -4638,10 +4638,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         edges don't bleed style into each other. */
     var bucketCounters = Object.create(null);
     parsed.edges.forEach(function (pe) {
-      if (!pe.dotted) return;
       var key = pe.from + "|" + pe.to;
       var seenIdx = bucketCounters[key] || 0;
-      bucketCounters[key] = seenIdx + 1;
+      bucketCounters[key] = seenIdx + 1;   /* count solid edges too */
+      if (!pe.dotted) return;
       var candidates = edges.get({ filter: function (ed) {
         return ed.from === pe.from && ed.to === pe.to;
       } });

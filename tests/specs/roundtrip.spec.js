@@ -38,3 +38,11 @@ test("parallel edges keep their own bends through save and reload (#1)", async (
     expect((await edgeState(app)).map((e) => e.bend)).toEqual(bends);
   }
 });
+
+test("dotted style lands on the right parallel edge (#2)", async ({ app }) => {
+  await loadMermaid(app, PARALLEL);
+  const expected = [["one", false], ["two", false], ["three", true]];
+  expect((await edgeState(app)).map((e) => [e.label, e.dotted])).toEqual(expected);
+  await loadMermaid(app, await save(app));
+  expect((await edgeState(app)).map((e) => [e.label, e.dotted])).toEqual(expected);
+});
