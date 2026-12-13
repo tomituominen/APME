@@ -5020,6 +5020,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         Enter/Space/Tab and the rest: graph shortcuts must not fire behind
         it, or Delete there would delete the selected nodes. */
     var onButton = tag === "BUTTON" || tag === "A";
+    /*  Buttons and links have no use for Backspace, and a browser with
+        "Backspace = Back" turned on would leave the editor. */
+    if (onButton && e.key === "Backspace") e.preventDefault();
 
     /*  Undo: Cmd/Ctrl+Z. Redo: Cmd/Ctrl+Shift+Z or Ctrl+Y. Not in a text
         field, so the label and note editors keep their own text undo. A

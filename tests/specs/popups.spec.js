@@ -141,6 +141,20 @@ test.describe("graph keys are ignored while a button or link has focus (#15)", (
     });
   }
 
+  test("Backspace there can't trigger the browser's Back (#27)", async ({ app }) => {
+    await setup(app);
+    await app.evaluate(() => {
+      window.__bs = [];
+      window.addEventListener("keydown", (e) => { if (e.key === "Backspace") window.__bs.push(e.defaultPrevented); });
+    });
+    for (const sel of ["#btn-new", "#btn-save", "a.brand"]) {
+      await app.focus(sel);
+      await app.keyboard.press("Backspace");
+    }
+    expect(await app.evaluate(() => window.__bs)).toEqual([true, true, true]);
+    expect(app.url()).toBe("http://apme.test/");
+  });
+
   test("on the Export panel's Download button", async ({ app }) => {
     await setup(app);
     const before = await graphState(app);
