@@ -143,3 +143,37 @@ test("a plain file's flowchart LR header is honoured (#24)", async ({ app }) => 
   await loadMermaid(app, 'flowchart RL\n%% APM-DATA: {"v":1,"dir":"LR"}' + body);
   expect(await dir()).toBe("LR");
 });
+
+test.describe("common plain-Mermaid edge forms are imported (#8)", () => {
+  const edgesOf = (app) => app.evaluate(() => window.__apme.edges.get()
+    .map((e) => `${e.from}>${e.to}${e.label ? ":" + e.label : ""}${window.__apme.edgeIsDotted(e) ? " dotted" : ""}`));
+  const cases = [
+    ["no spaces", "A-->B\nB---C\nC-.->D", ["A>B", "B>C", "C>D dotted"]],
+    ["thick and two-way", "A ==> B\nB <--> C\nC === D", ["A>B", "B>C", "C>D"]],
+    ["chains", "A --> B --> C", ["A>B", "B>C"]],
+    ["groups", "A & B --> C", ["A>C", "B>C"]],
+    ["text labels", "A -- uses --> B\nB -. maybe .-> C\nC -->|pipe| D", ["A>B:uses", "B>C:maybe dotted", "C>D:pipe"]],
+    ["semicolons", "A-->B; B-->C;", ["A>B", "B>C"]],
+    ["inline nodes", 'A[Start] --> B(("Goal"))\nB --> C{Choice}', ["A>B", "B>C"]],
+  ];
+  for (const [name, body, expected] of cases) {
+    test(name, async ({ app }) => {
+      await loadMermaid(app, "flowchart LR\n" + body);
+      expect(await edgesOf(app)).toEqual(expected);
+      const first = await save(app);
+      await loadMermaid(app, first);
+      expect(await save(app), "stable after a save").toBe(first);
+    });
+  }
+
+  test("inline node shapes and labels are kept", async ({ app }) => {
+    await loadMermaid(app, 'flowchart LR\nA[Start] --> B(("Goal"))\nB --> C[("Store")]');
+    const nodes = await app.evaluate(() => window.__apme.nodes.get().map((n) => [n.id, n.label]));
+    expect(nodes).toEqual([["A", "Start"], ["B", "Goal"], ["C", "Store"]]);
+  });
+
+  test("lines it can't read are reported, not silently dropped", async ({ app }) => {
+    await loadMermaid(app, "flowchart LR\n  A --> B\n  A --x?? B\n  linkStyle 0 stroke:#f00\n  subgraph S\n  end", "odd.md");
+    await expect(app.locator("#status")).toContainText("skipped 1 line it couldn't read");
+  });
+});

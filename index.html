@@ -4531,10 +4531,11 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   function parseMermaidBody(body) {
     /*  Maps keyed by node id are prototype-free: ids come from the file, and
         an id like `constructor` must not find Object.prototype.constructor.
-        `truncated` counts labels cut to MAX_LABEL_LENGTH. */
+        `truncated` counts labels cut to MAX_LABEL_LENGTH; `skipped` counts
+        lines that were neither understood nor a directive we ignore. */
     var out = {
       dir: "RL", nodes: [], edges: [], styles: Object.create(null),
-      truncated: 0, idMap: Object.create(null)
+      truncated: 0, skipped: 0, idMap: Object.create(null)
     };
     function clampLabel(s) {
       s = String(s);
@@ -4566,10 +4567,16 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     }
     /* Drop comment lines (`%% …`) entirely, including the APM-DATA one
        which we've already extracted above. */
-    var lines = String(body || "")
-      .split(/\r?\n/)
-      .map(function (l) { return l.replace(/\s+$/, ""); })
-      .filter(function (l) { return l.length > 0 && !/^\s*%%/.test(l); });
+    var lines = [];
+    String(body || "").split(/\r?\n/).forEach(function (l) {
+      if (/^\s*%%/.test(l)) return;
+      /*  Mermaid statements may end in `;` or share a line, separated by
+          `;` (only split lines without quotes, where `;` can't be text). */
+      (l.indexOf('"') === -1 ? l.split(";") : [l.replace(/;\s*$/, "")]).forEach(function (part) {
+        part = part.replace(/\s+$/, "");
+        if (part.length > 0) lines.push(part);
+      });
+    });
 
     /*  Mermaid id token: generous enough to hold UUIDs (digits/letters/
         underscores/hyphens). Must not start with a hyphen, so a stray one
@@ -4588,15 +4595,6 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     var reDb     = new RegExp("^\\s*(" + ID + ")\\s*\\[\\(" + QSTR + "\\)\\]\\s*$");
     var reRectQ  = new RegExp("^\\s*(" + ID + ")\\s*\\[" + QSTR + "\\]\\s*$");
     var reRectU  = new RegExp("^\\s*(" + ID + ")\\s*\\[([^\\]]+)\\]\\s*$");
-    /*  Edge: `from <connector> [|"label"|] to`. Connector is `---`/`--`
-        (solid), `-.-` (dotted), optionally trailed by `>` for arrows we
-        tolerate but ignore (we always render arrowless). */
-    var reEdge = new RegExp(
-      "^\\s*(" + ID + ")\\s+" +
-      "(-{2,3}>?|-\\.-?>?)\\s*" +
-      "(?:\\|\\s*(?:" + QSTR + "|([^|]*?))\\s*\\|)?\\s*" +
-      "(" + ID + ")\\s*$"
-    );
     var reStyle = new RegExp("^\\s*style\\s+(" + ID + ")\\s+(.+?)\\s*$", "i");
 
     var seen = Object.create(null);
@@ -4628,6 +4626,90 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       return id;
     }
 
+    /*  Edge lines, in the forms people write by hand or paste from other
+        tools: `a --- b`, `a-->b`, `a -.-> b`, `a ==> b`, `a <--> b`,
+        `a -->|label| b`, `a -- label --> b`, chains (`a --> b --> c`),
+        groups (`a & b --> c`) and nodes declared inline (`a[Start] --> b`).
+        A `.` in the connector means dotted; arrowheads are dropped (maps
+        are drawn arrowless). Returns null if the line isn't such a chain. */
+    var CHAIN_ID = "[A-Za-z0-9_](?:[A-Za-z0-9_]|-(?![-.=>]))*";   /* no trailing connector */
+    var CHAIN_SHAPES = [
+      [new RegExp("^\\(\\(" + QSTR + "\\)\\)"), "circle", true],
+      [/^\(\(([^)]*)\)\)/, "circle", false],
+      [new RegExp("^\\[\\(" + QSTR + "\\)\\]"), "database", true],
+      [/^\[\(([^)\]]*)\)\]/, "database", false],
+      [new RegExp("^\\[" + QSTR + "\\]"), "box", true],
+      [/^\[([^\]]*)\]/, "box", false],
+      [new RegExp("^\\(" + QSTR + "\\)"), "box", true],
+      [/^\(([^)]*)\)/, "box", false],
+      [new RegExp("^\\{" + QSTR + "\\}"), "box", true],
+      [/^\{([^}]*)\}/, "box", false]
+    ];
+    var reChainId = new RegExp("^\\s*(" + CHAIN_ID + ")");
+    var reAmp = /^\s*&\s*/;
+    var reTextLink = /^\s*(--|==|-\.)\s+([^|]*?\S)\s+(?:-{2,}|={2,}|\.-+)>?(?=\s|[A-Za-z0-9_])/;
+    var reLink = new RegExp("^\\s*<?(-\\.+-|-{2,}|={2,})>?\\s*(?:\\|\\s*(?:" + QSTR + "|([^|]*?))\\s*\\|)?");
+    function parseNodeRef(rest) {
+      var m = reChainId.exec(rest);
+      if (!m) return null;
+      var ref = { raw: m[1] };
+      rest = rest.slice(m[0].length);
+      for (var k = 0; k < CHAIN_SHAPES.length; k++) {
+        var sm = CHAIN_SHAPES[k][0].exec(rest);
+        if (sm) {
+          var text = unescapeMermaid(sm[1]);
+          ref.label = CHAIN_SHAPES[k][2] ? text : text.trim();
+          ref.shape = CHAIN_SHAPES[k][1];
+          rest = rest.slice(sm[0].length);
+          break;
+        }
+      }
+      return { ref: ref, rest: rest };
+    }
+    function parseGroup(rest) {
+      var refs = [];
+      var r = parseNodeRef(rest);
+      if (!r) return null;
+      refs.push(r.ref);
+      rest = r.rest;
+      var a;
+      while ((a = reAmp.exec(rest))) {
+        r = parseNodeRef(rest.slice(a[0].length));
+        if (!r) return null;
+        refs.push(r.ref);
+        rest = r.rest;
+      }
+      return { refs: refs, rest: rest };
+    }
+    function parseLink(rest) {
+      var m = reTextLink.exec(rest);
+      if (m) return { dotted: m[1] === "-.", label: unescapeMermaid(m[2].trim()), rest: rest.slice(m[0].length) };
+      m = reLink.exec(rest);
+      if (!m) return null;
+      var label = m[2] != null ? unescapeMermaid(m[2]) : (m[3] != null ? unescapeMermaid(String(m[3]).trim()) : "");
+      return { dotted: m[1].indexOf(".") !== -1, label: label, rest: rest.slice(m[0].length) };
+    }
+    function parseChain(line) {
+      var g = parseGroup(line);
+      if (!g) return null;
+      var groups = [g.refs], links = [], rest = g.rest;
+      while (/\S/.test(rest)) {
+        var l = parseLink(rest);
+        if (!l) return null;
+        g = parseGroup(l.rest);
+        if (!g) return null;
+        links.push(l);
+        groups.push(g.refs);
+        rest = g.rest;
+      }
+      /*  A lone bare word is not a node declaration we can trust (it may be a
+          directive we don't know); a lone shaped node is. */
+      if (links.length === 0 && !(groups[0].length === 1 && groups[0][0].shape)) return null;
+      return { groups: groups, links: links };
+    }
+    /*  Mermaid directives with nothing for us to import. */
+    var reIgnored = /^\s*(?:classDef|class|linkStyle|subgraph|end|direction|click|accTitle|accDescr)\b/i;
+
     var fromToIdx = Object.create(null);
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
@@ -4645,26 +4727,6 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       m = reRectQ.exec(line);
       if (m) { noteNode(m[1], unescapeMermaid(m[2]), "box"); continue; }
 
-      m = reEdge.exec(line);
-      if (m) {
-        var from = m[1];
-        var conn = m[2];
-        var labQ = m[3];
-        var labU = m[4];
-        var to = m[5];
-        var dotted = conn.indexOf(".") !== -1;
-        var label = labQ != null
-          ? unescapeMermaid(labQ)
-          : (labU != null ? unescapeMermaid(String(labU).trim()) : "");
-        from = noteEdgeRef(from);
-        to = noteEdgeRef(to);
-        var key = from + "|" + to;
-        var idx = fromToIdx[key] || 0;
-        fromToIdx[key] = idx + 1;
-        out.edges.push({ from: from, to: to, label: clampLabel(label), dotted: dotted, idx: idx });
-        continue;
-      }
-
       m = reStyle.exec(line);
       if (m) {
         var sid = safeId(m[1]);
@@ -4677,8 +4739,30 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       m = reRectU.exec(line);
       if (m) { noteNode(m[1], unescapeMermaid(m[2]).trim(), "box"); continue; }
 
-      /* Unrecognised line: silently skip (Mermaid has many other
-         directives like linkStyle, subgraph, etc. that we don't render). */
+      var chain = parseChain(line);
+      if (chain) {
+        var ids = chain.groups.map(function (grp) {
+          return grp.map(function (ref) {
+            if (ref.shape) noteNode(ref.raw, ref.label, ref.shape);
+            return noteEdgeRef(ref.raw);
+          });
+        });
+        chain.links.forEach(function (link, li) {
+          ids[li].forEach(function (from) {
+            ids[li + 1].forEach(function (to) {
+              var key = from + "|" + to;
+              var idx = fromToIdx[key] || 0;
+              fromToIdx[key] = idx + 1;
+              out.edges.push({ from: from, to: to, label: clampLabel(link.label), dotted: link.dotted, idx: idx });
+            });
+          });
+        });
+        continue;
+      }
+
+      /*  Skip directives we don't render (linkStyle, subgraph, ...); count
+          anything else so the user hears that part of the file was lost. */
+      if (!reIgnored.test(line)) out.skipped++;
     }
     return out;
   }
@@ -4886,6 +4970,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       ? " · " + parsed.truncated + " over-long label" + (parsed.truncated === 1 ? "" : "s")
         + " truncated to " + MAX_LABEL_LENGTH + " characters"
       : "";
+    if (parsed.skipped) {
+      cut += " · skipped " + parsed.skipped + " line" + (parsed.skipped === 1 ? "" : "s")
+        + " it couldn't read";
+    }
     flashStatus("Loaded " + (filename || "graph") + " (" + nodes.length + " nodes, " + edges.length + " edges)" + cut);
     resetHistory();   /* a loaded file (Open or crash recovery) starts a fresh history */
   }

@@ -168,7 +168,13 @@ strips the markers off the labels, and ignores the `click` lines and the
 `## Notes` section, so the round-trip stays lossless.
 
 The loader also accepts plain Mermaid (no Markdown wrapper), which is useful for
-pasting from `mermaid.live` or hand-written diagrams.
+pasting from `mermaid.live` or hand-written diagrams. It reads the common edge
+forms (`A-->B`, chains like `A --> B --> C`, `A & B --> C`, `==>`, `<-->`,
+`-- text -->`, `-->|text|`, dotted `-.->`), node shapes declared inline, and
+`;`-separated statements. A `flowchart LR` header is honoured (anything else
+loads right-to-left). Arrowhead styles collapse to the tool's single arrow,
+styling lines (`classDef`, `linkStyle`, `subgraph`) are ignored, and the status
+bar says how many other lines it couldn't read.
 
 ## Toolbar
 
