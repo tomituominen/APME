@@ -4457,6 +4457,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       available (and remembers the handle so Save writes back to the same
       file); otherwise falls back to the hidden <input type=file>. */
   function openGraph() {
+    /*  Opening replaces the map and resets history, so unsaved work would be
+        gone for good; ask first, like New does. */
+    if (hasUnsavedChanges() &&
+        !window.confirm("Discard your unsaved changes and open another file?")) return;
     if (supportsFSA()) {
       window.showOpenFilePicker({ multiple: false, types: FSA_FILE_TYPES })
         .then(function (handles) {
