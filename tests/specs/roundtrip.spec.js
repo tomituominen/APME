@@ -75,3 +75,20 @@ test("a noted node keeps trailing spaces in its label (#4)", async ({ app }) => 
   expect(await app.evaluate(() => window.__apme.nodes.get().map((n) => n.label))).toEqual(["trail ", "Step ①"]);
   expect(await save(app)).toBe(first);
 });
+
+test("a renamed prototype-name id never merges with an existing id (#5)", async ({ app }) => {
+  await loadMermaid(app, [
+    "flowchart LR",
+    '  constructor["A"]',
+    '  constructor_apme["B"]',
+    '  constructor_apme2["C"]',
+    "  constructor --- constructor_apme",
+    "  constructor_apme --- constructor_apme2",
+  ].join("\n"));
+  const g = await app.evaluate(() => ({
+    labels: window.__apme.nodes.get().map((n) => n.label).sort(),
+    loops: window.__apme.edges.get().filter((e) => e.from === e.to).length,
+    edges: window.__apme.edges.length,
+  }));
+  expect(g).toEqual({ labels: ["A", "B", "C"], loops: 0, edges: 2 });
+});

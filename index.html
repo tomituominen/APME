@@ -4546,9 +4546,21 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         indexed: not drawn, not selectable, missing from getPositions().
         Rename such ids on the way in (labels are separate, so nothing
         visible changes); `idMap` lets the caller translate APM-DATA keys. */
+    var tokensInFile = null;   /* every id-like word in the file, built on first rename */
     function safeId(id) {
       if (!(id in Object.prototype)) return id;
-      if (!out.idMap[id]) out.idMap[id] = id + "_apme";
+      if (!out.idMap[id]) {
+        /*  The new id must not be one the file already uses. */
+        if (!tokensInFile) {
+          tokensInFile = Object.create(null);
+          (String(body || "").match(/[A-Za-z0-9_][A-Za-z0-9_-]*/g) || [])
+            .forEach(function (t) { tokensInFile[t] = true; });
+        }
+        var candidate = id + "_apme", n = 2;
+        while (tokensInFile[candidate]) candidate = id + "_apme" + (n++);
+        tokensInFile[candidate] = true;
+        out.idMap[id] = candidate;
+      }
       return out.idMap[id];
     }
     /* Drop comment lines (`%% …`) entirely, including the APM-DATA one
