@@ -2089,6 +2089,13 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
   function commitNoteEditor() {
     if (!noteEditor || noteEditorNodeId == null) return;
+    /*  The node may have been deleted while the editor was open; updating
+        a missing id would ADD a ghost node (DataSet.update upserts). */
+    if (!nodes.get(noteEditorNodeId)) {
+      hideNoteEditor();
+      flashStatus("That node no longer exists; note not saved");
+      return;
+    }
     var ta = noteEditor.querySelector("textarea");
     var text = ta.value.trim();
     /*  Mirror the note to vis-network's `title` field so the built-in
