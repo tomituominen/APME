@@ -1111,6 +1111,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     var src = nodes.get(sourceId);
     var label = (src && src.label) ? src.label : sourceId;
     edgeAddTarget = null;
+    _connectTrail.length = 0;
     flashStatus("Connect from " + label + ": click a target, or use the arrow keys and Enter (Esc to cancel)", { persist: true });
     var nc = document.getElementById("network");
     if (nc) nc.classList.add("adding-edge");
@@ -1134,9 +1135,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   function moveEdgeTarget(direction) {
     if (!edgeAddSource || !network) return;
     var from = edgeAddTarget && nodes.get(edgeAddTarget) ? edgeAddTarget : edgeAddSource;
-    var picked = pickInDirection(from, direction);
-    if (!picked) return;
-    edgeAddTarget = picked.id === edgeAddSource ? null : picked.id;
+    var pickedId = stepInDirection(_connectTrail, from, direction);
+    if (pickedId == null) return;
+    edgeAddTarget = pickedId === edgeAddSource ? null : pickedId;
     var src = nodes.get(edgeAddSource);
     var srcLabel = (src && src.label) ? src.label : edgeAddSource;
     if (edgeAddTarget) {
@@ -1804,6 +1805,47 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     return pick(true) || pick(false);
   }
 
+  /*  Arrow steps retrace themselves (#48): each press picks the nearest node
+      on its own, so Right then Left often landed on a different node than
+      the start (one slightly above or below it). A trail of the steps taken
+      lets the opposite arrow walk back exactly; Right, Right, Left, Left
+      returns to the start. The trail is dropped as soon as the current node
+      isn't where the last step ended (a click, a new node, a deletion), and
+      a step back is only taken while the earlier node still lies in that
+      direction, so dragging nodes around can't make it jump the wrong way.
+      Selection and connect mode keep separate trails. */
+  var OPPOSITE_DIR = { left: "right", right: "left", up: "down", down: "up" };
+  var _navTrail = [];
+  var _connectTrail = [];
+  var NAV_TRAIL_MAX = 200;
+
+  function liesInDirection(fromId, toId, direction) {
+    var p;
+    try { p = network.getPositions([fromId, toId]); } catch (e) { return false; }
+    var a = p[fromId], b = p[toId];
+    if (!a || !b) return false;
+    var dx = b.x - a.x, dy = b.y - a.y;
+    return direction === "right" ? dx > 0 : direction === "left" ? dx < 0 :
+           direction === "down" ? dy > 0 : dy < 0;
+  }
+
+  /*  The id to move to from currentId in direction, or null; records the
+      step in trail (an array owned by the caller). */
+  function stepInDirection(trail, currentId, direction) {
+    var top = trail[trail.length - 1];
+    if (top && top.to !== currentId) { trail.length = 0; top = null; }
+    if (top && top.dir === OPPOSITE_DIR[direction] && nodes.get(top.from) &&
+        liesInDirection(currentId, top.from, direction)) {
+      trail.pop();
+      return top.from;
+    }
+    var picked = pickInDirection(currentId, direction);
+    if (!picked) return null;
+    trail.push({ from: currentId, to: picked.id, dir: direction });
+    if (trail.length > NAV_TRAIL_MAX) trail.shift();
+    return picked.id;
+  }
+
   function navigateSelection(direction) {
     if (!network) return;
     try { network.storePositions(); } catch (e) {}
@@ -1828,10 +1870,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       return;
     }
 
-    var target = pickInDirection(currentId, direction);
-    if (!target) return;
+    var targetId = stepInDirection(_navTrail, currentId, direction);
+    if (targetId == null) return;
 
-    try { network.selectNodes([target.id], false); } catch (e) {}
+    try { network.selectNodes([targetId], false); } catch (e) {}
     trackSelection();
     /*  Selection only: don't re-centre the viewport on the target. Arrow
         keys move the highlight between nodes; the graph stays put. */

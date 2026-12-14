@@ -285,3 +285,73 @@ test.describe("Connect mode keyboard flow (#41)", () => {
     expect(await ring()).toBeGreaterThan(none + 50);
   });
 });
+
+// S at the origin, A to its right, C further right, and B placed so that it is
+// the nearest node left of A but outside S's rightward cone. Without a trail,
+// Right from S reaches A but Left from A lands on B, not back on S.
+const NAV = [
+  "flowchart LR",
+  '%% APM-DATA: {"v":1,"dir":"LR","master":"s","pos":{"s":[0,0],"a":[200,0],"b":[60,90],"c":[400,0]}}',
+  '  s(("S"))',
+  '  a["A"]',
+  '  b["B"]',
+  '  c["C"]',
+].join("\n");
+
+test.describe("arrow keys retrace their steps (#48)", () => {
+  const selected = (app) => app.evaluate(() => window.__apme.network.getSelectedNodes()[0]);
+  async function start(app, id = "s") {
+    await loadMermaid(app, NAV);
+    await app.evaluate((i) => {
+      window.__apme.network.selectNodes([i]);
+      if (document.activeElement) document.activeElement.blur();
+    }, id);
+  }
+
+  test("Right then Left returns to the starting node", async ({ app }) => {
+    await start(app);
+    await app.keyboard.press("ArrowRight");
+    expect(await selected(app)).toBe("a");
+    await app.keyboard.press("ArrowLeft");
+    expect(await selected(app)).toBe("s");
+  });
+
+  test("Right, Right, Left, Left walks back the same way", async ({ app }) => {
+    await start(app);
+    const seen = [];
+    for (const k of ["ArrowRight", "ArrowRight", "ArrowLeft", "ArrowLeft"]) {
+      await app.keyboard.press(k);
+      seen.push(await selected(app));
+    }
+    expect(seen).toEqual(["a", "c", "a", "s"]);
+  });
+
+  test("guard: a fresh selection starts without a trail", async ({ app }) => {
+    await start(app);
+    await app.keyboard.press("ArrowRight");
+    // Jump to C directly, then step Left onto A: the S-to-A step is no longer
+    // the trail, so Left from A takes the nearest node (B), not S.
+    await app.evaluate(() => window.__apme.network.selectNodes(["c"]));
+    await app.keyboard.press("ArrowLeft");
+    expect(await selected(app)).toBe("a");
+    await app.keyboard.press("ArrowLeft");
+    expect(await selected(app)).toBe("b");
+  });
+
+  test("guard: no step back to a node that has been dragged out of that direction", async ({ app }) => {
+    await start(app);
+    await app.keyboard.press("ArrowRight");
+    await app.evaluate(() => window.__apme.network.moveNode("s", 300, 0));
+    await app.keyboard.press("ArrowLeft");
+    expect(await selected(app)).toBe("b");
+  });
+
+  test("connect mode: Right then Left goes back to having no target", async ({ app }) => {
+    await start(app);
+    await app.keyboard.press("c");
+    await app.keyboard.press("ArrowRight");
+    expect(await target(app)).toBe("a");
+    await app.keyboard.press("ArrowLeft");
+    expect(await target(app)).toBe(null);
+  });
+});

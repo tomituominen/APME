@@ -80,7 +80,7 @@ flowchart RL
 | **Enter**       | Sibling: new node sharing parents               |
 | **C**           | Connect: click a target node, or use **← ↑ → ↓** to highlight one and **Enter** to draw the edge (**Esc** cancels) |
 | **E**           | Add / edit the note on the selected node        |
-| **← ↑ → ↓**     | Move the selection to the nearest node          |
+| **← ↑ → ↓**     | Move the selection to the nearest node; the opposite arrow steps back the way you came |
 | **R**           | Rename selected node                            |
 | **Del** / **Backspace** | Delete selected (with cascade)          |
 | **D**           | Flip layout direction (LR ↔ RL)                 |
