@@ -158,3 +158,73 @@ test.describe("screen reader semantics (#39)", () => {
     await expect(app.getByRole("menuitemradio", { name: "Slate blue (default)" })).toHaveAttribute("aria-checked", "true");
   });
 });
+
+test.describe("focus after the label editor closes (#46)", () => {
+  async function renameAlpha(app) {
+    await loadMermaid(app, GRAPH);
+    await app.evaluate(() => window.__apme.network.selectNodes(["a"]));
+    await app.keyboard.press("r");
+    await expect(app.locator("#inline-editor")).toBeFocused();
+  }
+
+  test("Escape hands focus to the canvas region", async ({ app }) => {
+    await renameAlpha(app);
+    await app.keyboard.press("Escape");
+    await expect(app.locator("#inline-editor")).toBeHidden();
+    await expect(canvas(app)).toBeFocused();
+  });
+
+  test("Enter commits and hands focus to the canvas region, where shortcuts still work", async ({ app }) => {
+    await renameAlpha(app);
+    await app.keyboard.type("Beta");
+    await app.keyboard.press("Enter");
+    await expect(canvas(app)).toBeFocused();
+    expect(await app.evaluate(() => window.__apme.nodes.get("a").label)).toBe("Beta");
+    const before = await app.evaluate(() => window.__apme.nodes.length);
+    await app.keyboard.press("n");
+    await expect(app.locator("#inline-editor")).toBeFocused();
+    expect(await app.evaluate(() => window.__apme.nodes.length)).toBe(before + 1);
+  });
+
+  test("cancelling an empty new node hands focus to the canvas region", async ({ app }) => {
+    await loadMermaid(app, GRAPH);
+    await app.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
+    await app.keyboard.press("n");
+    await expect(app.locator("#inline-editor")).toBeFocused();
+    await app.keyboard.press("Escape");
+    await expect(canvas(app)).toBeFocused();
+  });
+
+  test("guard: clicking another control commits without stealing its focus", async ({ app }) => {
+    await renameAlpha(app);
+    await app.locator("#curve-select").focus();
+    await expect(app.locator("#inline-editor")).toBeHidden();
+    await expect(app.locator("#curve-select")).toBeFocused();
+  });
+});
+
+test.describe("shortcut hint on small screens (#47)", () => {
+  test("hidden at phone width, but still describes the canvas", async ({ app }) => {
+    await app.setViewportSize({ width: 390, height: 844 });
+    await expect(app.locator("#shortcut-hint")).toBeHidden();
+    await expect(app.locator("#network")).toHaveAccessibleDescription(/new node/);
+  });
+
+  test("guard: shown on desktop", async ({ app }) => {
+    await expect(app.locator("#shortcut-hint")).toBeVisible();
+  });
+
+  test("keys are never split across lines when the hint wraps", async ({ app }) => {
+    // Before the fix keys like "drag line" or "right-click" split at
+    // ordinary desktop widths too (about 650, 880, 990, 1100, 1250 px).
+    const split = [];
+    for (let w = 641; w <= 1400; w += 7) {
+      await app.setViewportSize({ width: w, height: 800 });
+      const s = await app.evaluate(() =>
+        [...document.querySelectorAll("#shortcut-hint .kbd")]
+          .filter((k) => k.getClientRects().length > 1).map((k) => k.textContent));
+      if (s.length) split.push(w + ": " + s.join(", "));
+    }
+    expect(split).toEqual([]);
+  });
+});

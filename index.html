@@ -484,7 +484,14 @@
     pointer-events: none;
     line-height: 1.5;
   }
+  /*  On phone widths the hint wrapped into four cramped lines over the
+      canvas, and a phone rarely has a keyboard to use it (#47). It stays in
+      the DOM, so #network's aria-describedby still reads it. */
+  @media (max-width: 640px) {
+    #shortcut-hint { display: none; }
+  }
   #shortcut-hint .kbd {
+    white-space: nowrap;   /* never split a key like "dbl-click line" across lines (#47) */
     background: #2a2f39;
     border: 1px solid #353c48;
     border-radius: 3px;
@@ -1453,11 +1460,18 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   function hideInlineEditor() {
     if (!inlineEditor) return;
     inlineEditor.style.display = "none";
-    /*  Blur explicitly so subsequent keyboard shortcuts (arrows, Tab,
-        etc.) reach the global handler rather than being treated as
-        "typing in an input" because the (now hidden) editor still owns
-        document.activeElement in some browsers. */
-    try { inlineEditor.blur(); } catch (err) {}
+    /*  Move focus off the editor explicitly so later shortcuts (arrows, Tab,
+        etc.) reach the global handler rather than being treated as "typing
+        in an input" because the (now hidden) editor still owns
+        document.activeElement in some browsers. Hand it to the canvas
+        region, where the graph shortcuts work, rather than dropping it to
+        the page body (#46). Only when the editor still had focus: if it
+        closed because the user clicked or tabbed elsewhere, leave focus
+        where they put it. */
+    if (document.activeElement === inlineEditor) {
+      focusCanvasRegion();
+      if (document.activeElement === inlineEditor) { try { inlineEditor.blur(); } catch (err) {} }
+    }
     var prev = inlineEditorTarget;
     inlineEditorTarget = null;
     inlineEditorIsNew = false;
