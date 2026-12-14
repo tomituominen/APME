@@ -1,0 +1,8 @@
+# Keeps the commit-hash pins in .github/workflows current. Security updates
+# for the test dependencies are on in the repository settings.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
