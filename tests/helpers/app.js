@@ -28,6 +28,8 @@ const HOOK = `
       visNodeGeometry: visNodeGeometry,
       visRemeasureNodes: visRemeasureNodes,
       visRedrawNow: visRedrawNow,
+      paintNoteGlow: paintNoteGlow,
+      noteGlowColor: noteGlowColor,
       renderExportImage: renderExportImage,
       exportBounds: exportBounds,
       viewSize: viewSize,
