@@ -40,6 +40,22 @@ function genMd(N, o) {
   return "# Map\n\n```mermaid\n" + out.concat(lines).join("\n") + "\n```\n";
 }
 
+test("#53 loading a map with many notes updates the nodes in one batch", async ({ app }) => {
+  const md = genMd(300, { notes: true });
+  const r = await app.evaluate((text) => {
+    const A = window.__apme;
+    const orig = A.nodes.update;
+    let updates = 0;
+    A.nodes.update = function () { updates++; return orig.apply(this, arguments); };
+    A.loadMermaid(text, "x.md");
+    A.nodes.update = orig;
+    return { updates, noted: A.nodes.get().filter((n) => n._note).length };
+  }, md);
+  /*  Before: one nodes.update (and one full redraw) per noted node. */
+  expect(r.noted).toBeGreaterThan(50);
+  expect(r.updates).toBeLessThanOrEqual(5);
+});
+
 test.describe("#33 loading a map with bent or dotted lines", () => {
   test("loading does not scan every line once per bent or dotted line", async ({ app }) => {
     const md = genMd(300, { extra: 2, bends: true, dotted: true });
@@ -120,7 +136,7 @@ test.describe("#44 typing a label on a large map", () => {
     await loadMermaid(app, genMd(6, { notes: true }));
     const r = await app.evaluate(() => {
       const A = window.__apme;
-      A.network.moveTo({ scale: 1, position: { x: 0, y: 0 }, animation: false });
+      A.network.moveTo({ scale: 1.37, position: { x: 0, y: 0 }, animation: false });
       const id = A.nodes.get().filter((n) => n._note)[0].id;
       const g = A.network.getPositions([id])[id];
       const bb = A.network.getBoundingBox(id);
@@ -242,6 +258,29 @@ test.describe("note glow cache on a map with many different node sizes", () => {
     });
     /*  Before: every frame of the zoom allocated a canvas per noted node. */
     expect(r).toBeLessThan(30);
+  });
+
+  test("glows of nodes outside the view are neither painted nor built", async ({ app }) => {
+    await loadMermaid(app, genVaried(150));
+    await app.evaluate(SPY);
+    const r = await app.evaluate(() => {
+      const A = window.__apme;
+      /*  Zoomed in on one corner of the map: most of the 150 nodes are off screen. */
+      A.network.moveTo({ scale: 1.37, position: A.network.getPositions([A.nodes.getIds()[0]])[A.nodes.getIds()[0]] });
+      let canvases = 0;
+      const orig = document.createElement;
+      document.createElement = function (t) { if (String(t).toLowerCase() === "canvas") canvases++; return orig.apply(this, arguments); };
+      window.__glowClips = 0;
+      for (let k = 0; k < 6; k++) A.visRedrawNow();   /* unsettled frames paint directly, settled ones build */
+      document.createElement = orig;
+      return { clips: window.__glowClips, canvases, sc: A.network.getScale() };
+    });
+    /*  Before: all 150 glows were painted or built, visible or not (at a
+        high pixel density the sprites overflowed the cache and were rebuilt
+        every frame, seconds per load in WebKit). */
+    expect(r.clips + r.canvases).toBeGreaterThan(0);
+    expect(r.clips).toBeLessThan(100);
+    expect(r.canvases).toBeLessThan(50);
   });
 
   test("image export paints glows directly, not from sprites", async ({ app }) => {

@@ -3512,6 +3512,18 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     var settled = scaleKey === _glowLastScale;
     _glowLastScale = scaleKey;
     var builds = 0;
+    _glowFrame++;
+    /*  The visible rectangle in canvas units, so a glow that cannot reach
+        the screen is neither painted nor built. On a map that does not fit
+        the view (a fresh load starts at scale 1, before the fit) that is
+        most of the noted nodes; building sprites for all of them overflows
+        the cache on a high-density screen and every frame rebuilds them. */
+    var vl = -Infinity, vt = -Infinity, vr = Infinity, vb = Infinity;
+    var cvs = ctx.canvas;
+    if (tf && tf.a > 0 && tf.b === 0 && tf.c === 0 && tf.d > 0 && cvs && cvs.width > 0 && cvs.height > 0) {
+      vl = -tf.e / tf.a; vr = (cvs.width - tf.e) / tf.a;
+      vt = -tf.f / tf.d; vb = (cvs.height - tf.f) / tf.d;
+    }
     nodes.forEach(function (n) {
       if (!n || typeof n._note !== "string" || n._note.length === 0) return;
       var g = visNodeGeometry(n.id);
@@ -3533,6 +3545,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         bbOff = o4.map(function (v) { return v.toFixed(2); }).join(",");
       }
       hx = Math.max(hx, 1) + m; hy = Math.max(hy, 1) + m;
+      if (cx + hx < vl || cx - hx > vr || cy + hy < vt || cy - hy > vb) return;   /* off screen */
 
       /*  A clipped, blurred stroke per noted node is very costly to
           rasterise (about 1 ms each), and it was redone on every frame,
@@ -3548,9 +3561,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         var sp = _glowSprites.get(key);
         if (sp) {
           _glowSprites.delete(key); _glowSprites.set(key, sp);   /* most recently used */
+          sp._frame = _glowFrame;
         } else if (settled && builds < GLOW_BUILDS_PER_FRAME) {
           var pw = Math.ceil(2 * hx * devScale), ph = Math.ceil(2 * hy * devScale);
-          if (pw > 0 && ph > 0 && pw <= 4096 && ph <= 4096 && pw * ph * 4 <= GLOW_SPRITE_BYTES / 4) {
+          if (pw > 0 && ph > 0 && pw <= 4096 && ph <= 4096 && pw * ph * 4 <= GLOW_SPRITE_BYTES / 4 && glowRoom(pw * ph * 4)) {
             var cv = document.createElement("canvas");
             cv.width = pw; cv.height = ph;
             var sctx = cv.getContext("2d");
@@ -3560,14 +3574,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
               paintNoteGlow(sctx, n, g, hx, hy, glow, scale);
               builds++;
               sp = cv;
+              sp._frame = _glowFrame;
               _glowSprites.set(key, sp);
               _glowSpriteBytes += pw * ph * 4;
-              while (_glowSpriteBytes > GLOW_SPRITE_BYTES && _glowSprites.size > 1) {
-                var oldest = _glowSprites.keys().next().value;
-                var old = _glowSprites.get(oldest);
-                _glowSprites.delete(oldest);
-                _glowSpriteBytes -= old.width * old.height * 4;
-              }
             }
           }
         }
@@ -3588,6 +3597,23 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   var _glowSprites = new Map();       /* insertion order = least recently used first */
   var _glowSpriteBytes = 0;
   var _glowLastScale = "";
+  var _glowFrame = 0;                 /* counts drawNoteGlows calls; sprites remember the last one that used them */
+
+  /*  Make room for a sprite of `bytes`, evicting the least recently used.
+      A sprite already used by this frame is never evicted: when the glows on
+      screen together exceed the budget, an LRU would throw out a sprite just
+      before the next node needs it, rebuilding the whole set every frame
+      (slower than no cache). The overflow is painted directly instead. */
+  function glowRoom(bytes) {
+    while (_glowSpriteBytes + bytes > GLOW_SPRITE_BYTES && _glowSprites.size > 0) {
+      var oldest = _glowSprites.keys().next().value;
+      var old = _glowSprites.get(oldest);
+      if (old._frame === _glowFrame) return false;
+      _glowSprites.delete(oldest);
+      _glowSpriteBytes -= old.width * old.height * 4;
+    }
+    return true;
+  }
   var GLOW_SPRITE_BYTES = 64 * 1024 * 1024;   /* memory bound of the cache */
   var GLOW_BUILDS_PER_FRAME = 24;     /* spread a cold cache over a few frames */
 
@@ -5450,6 +5476,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       }
 
       if (meta.notes) {
+        /*  One batched update: a separate nodes.update per note redrew the
+            whole map once per note while loading (#53). */
+        var noteUpdates = [];
         Object.keys(meta.notes).forEach(function (id) {
           var nd = nodes.get(id);
           if (!nd) return;
@@ -5459,9 +5488,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
                 (①②… or "(n)") that export appended to the visible label,
                 so the tool shows the clean label again. */
             var clean = stripNoteMarker(nd.label != null ? nd.label : id);
-            nodes.update({ id: id, _note: n, title: n, label: clean });
+            noteUpdates.push({ id: id, _note: n, title: n, label: clean });
           }
         });
+        if (noteUpdates.length > 0) nodes.update(noteUpdates);
       }
 
       if (meta.bends) {
