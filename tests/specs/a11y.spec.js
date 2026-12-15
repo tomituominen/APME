@@ -230,6 +230,18 @@ test.describe("shortcut hint on small screens (#47)", () => {
 });
 
 test.describe("no focus frame around the canvas (#50)", () => {
+  test("a window switch after a rename does not bring the frame back (#54)", async ({ app }) => {
+    await loadMermaid(app, GRAPH);
+    await app.evaluate(() => { window.__apme.network.selectNodes(["a"]); if (document.activeElement) document.activeElement.blur(); });
+    await app.keyboard.press("r");
+    await expect(app.locator("#inline-editor")).toBeFocused();
+    await app.keyboard.press("Enter");
+    await expect(canvas(app)).toBeFocused();
+    // A window switch fires blur on the canvas while it stays the active element.
+    await canvas(app).evaluate((el) => el.dispatchEvent(new FocusEvent("blur")));
+    await expect(canvas(app)).toHaveAttribute("data-programmatic-focus", "");
+  });
+
   const outline = (page) => canvas(page).evaluate((el) => {
     const cs = getComputedStyle(el);
     return { style: cs.outlineStyle, width: cs.outlineWidth };
@@ -253,6 +265,34 @@ test.describe("no focus frame around the canvas (#50)", () => {
     await app.keyboard.press("Escape");
     await expect(canvas(app)).toBeFocused();
     expect(hidden(await outline(app))).toBe(true);
+  });
+
+  test("Tabbing into the canvas from a toolbar control shows an outline", async ({ app }) => {
+    await loadMermaid(app, GRAPH);
+    await app.evaluate(() => { window.__apme.network.unselectAll(); if (document.activeElement) document.activeElement.blur(); });
+    await app.locator("#curve-select").focus();
+    await app.keyboard.press("Tab");
+    await expect(canvas(app)).toBeFocused();
+    expect(await canvas(app).evaluate((el) => el.matches(":focus-visible"))).toBe(true);
+    expect(hidden(await outline(app))).toBe(false);
+  });
+
+  test("the frame is back after Tabbing out and in again following a rename", async ({ app }) => {
+    await loadMermaid(app, GRAPH);
+    await app.evaluate(() => { window.__apme.network.selectNodes(["a"]); if (document.activeElement) document.activeElement.blur(); });
+    await app.keyboard.press("r");
+    await expect(app.locator("#inline-editor")).toBeFocused();
+    await app.keyboard.type("Beta");
+    await app.keyboard.press("Enter");
+    await expect(canvas(app)).toBeFocused();
+    expect(hidden(await outline(app))).toBe(true);
+    // Move on to the curve dropdown (Shift+Tab on the canvas would chain a node
+    // off the selection), then Tab back in: now it is the user's own doing.
+    await app.locator("#curve-select").focus();
+    await expect(canvas(app)).not.toBeFocused();
+    await app.keyboard.press("Tab");
+    await expect(canvas(app)).toBeFocused();
+    expect(hidden(await outline(app))).toBe(false);
   });
 
   test("guard: a toolbar button focused from the keyboard keeps its focus outline", async ({ app }) => {

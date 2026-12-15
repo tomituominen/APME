@@ -170,14 +170,20 @@
   /* vis-network manipulation toolbar restyle */
   /* === vis-network built-in chrome (hidden / restyled) === */
   /*  #50: the canvas container (tabindex 0) is where focus rests after the
-      label editor, popups and the recovery banner close. Because that focus
-      follows a key press it matches :focus-visible, and the browser would
-      frame the whole canvas. That frame is noise: the canvas has its own focus
-      indication (the selected node's breathing ring) and focus rests there
-      most of the time. Only this element is affected; buttons and fields
-      keep their outlines. */
-  #network .vis-network:focus,
-  #network .vis-network:focus-visible { outline: none; }
+      label editor, popups and the recovery banner close. focusCanvasRegion()
+      moves it there from script and marks it data-programmatic-focus (cleared
+      on blur); because that focus follows a key press it matches
+      :focus-visible and the browser would frame the whole canvas. That frame
+      is noise while a selected node's breathing ring shows where focus is, so
+      it is hidden for the marked case only. A keyboard user who Tabs into the
+      canvas (marker absent) gets a deliberate inset accent frame instead, since
+      with nothing selected nothing else would show where focus is. */
+  #network .vis-network:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  #network .vis-network[data-programmatic-focus]:focus,
+  #network .vis-network[data-programmatic-focus]:focus-visible { outline: none; }
   .vis-network .vis-navigation .vis-button,
   .vis-manipulation,
   .vis-edit-mode {
@@ -861,7 +867,19 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     /*  vis-network makes its own container (.vis-network, tabindex 0) the
         focusable canvas; fall back to #network before it is built. */
     var net = document.querySelector("#network .vis-network") || document.getElementById("network");
-    if (net) { try { net.focus(); } catch (e) {} }
+    if (!net) return;
+    /*  Mark this focus as scripted so the CSS can hide the frame (#50); the
+        marker goes on the next blur, so a later Tab back in gets the frame. */
+    net.setAttribute("data-programmatic-focus", "");
+    net.addEventListener("blur", function clearMark() {
+      /*  Switching to another window blurs the canvas but leaves it the
+          active element; keep the marker so returning shows no frame. */
+      if (document.activeElement === net) return;
+      net.removeEventListener("blur", clearMark);
+      net.removeAttribute("data-programmatic-focus");
+    });
+    try { net.focus(); } catch (e) {}
+    if (document.activeElement !== net) net.removeAttribute("data-programmatic-focus");
   }
 
   /*  Non-blocking crash-recovery prompt: a small banner (NOT a modal) offering
@@ -2164,7 +2182,12 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   function restoreOpenerFocus(popup) {
     var t = popupOpeners.get(popup);
     popupOpeners.delete(popup);
-    if (t && t.isConnected && t.offsetParent !== null) { try { t.focus(); } catch (e) {} }
+    if (t && t.isConnected && t.offsetParent !== null) {
+      /*  The canvas goes through focusCanvasRegion() so it gets the scripted-
+          focus marker (no frame, #50) like every other return to it. */
+      if (t.classList && t.classList.contains("vis-network")) focusCanvasRegion();
+      else { try { t.focus(); } catch (e) {} }
+    }
   }
 
   /*  Only one popup at a time: opening one (often from the keyboard, where
@@ -3506,6 +3529,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         at fractional device pixels would resample (soften) the rings. */
     var spriteOk = !_exportTheme && !!(tf && tf.a > 0 && tf.b === 0 && tf.c === 0 && tf.d === tf.a);
     var devScale = spriteOk ? tf.a : 1;
+    var ta = (tf && tf.a > 0) ? tf.a : scale;    /* canvas units to output pixels */
     /*  While the zoom is changing every frame would need new sprites; paint
         directly (as before 1.3) and only build once the scale has settled. */
     var scaleKey = scale.toFixed(4);
@@ -3532,8 +3556,13 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       var glow = noteGlowColor(n);
 
       /*  Half-size of the area the glow can touch: the node body plus the
-          outset ring and the blur (about 3 sigma), with a little spare. */
-      var m = O + (2 * NOTE_GLOW_BLUR + NOTE_GLOW_RING) / scale + 4;
+          outset ring and the blur's reach. shadowBlur is NOT scaled by the
+          canvas transform: it is NOTE_GLOW_BLUR / scale output pixels, and
+          the shadow reaches about 1.5 times that (3 sigma). In canvas units
+          that is divided by the transform's scale, which includes the view
+          scale and the pixel ratio (so it grows as the zoom drops). Capped
+          in output pixels so a sprite stays small at extreme zoom-outs. */
+      var m = O + NOTE_GLOW_RING / scale + 2 / ta + Math.min(1.5 * NOTE_GLOW_BLUR / scale, GLOW_REACH_MAX_PX) / ta;
       var hx = (g.width || 0) / 2, hy = (g.height || 0) / 2;
       var bbOff = "";
       if (n._db) {
@@ -3615,6 +3644,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     return true;
   }
   var GLOW_SPRITE_BYTES = 64 * 1024 * 1024;   /* memory bound of the cache */
+  var GLOW_REACH_MAX_PX = 320;       /* longest halo reach a sprite or clip allows, in output px */
   var GLOW_BUILDS_PER_FRAME = 24;     /* spread a cold cache over a few frames */
 
   function paintNoteGlow(ctx, n, g, hx, hy, glow, scale) {

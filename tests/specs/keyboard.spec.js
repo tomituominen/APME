@@ -393,4 +393,18 @@ test.describe("the arrow-key trail is dropped when the selection changes otherwi
     await app.keyboard.press("ArrowLeft");
     expect(await selected(app)).toBe("b");
   });
+
+  test("undo forgets the trail even though it keeps the same node selected", async ({ app }) => {
+    await start(app);
+    await app.keyboard.press("ArrowRight");
+    expect(await selected(app)).toBe("a");
+    // An undoable edit that leaves A selected, so trackSelection sees no change.
+    await app.evaluate(() => { window.__apme.nodes.update({ id: "a", label: "A2" }); });
+    await app.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
+    await app.keyboard.press("ControlOrMeta+z");
+    expect(await app.evaluate(() => window.__apme.nodes.get("a").label)).toBe("A");
+    expect(await selected(app)).toBe("a");
+    await app.keyboard.press("ArrowLeft");
+    expect(await selected(app)).toBe("b");
+  });
 });
