@@ -169,21 +169,22 @@
   #network.adding-edge canvas { cursor: crosshair !important; }
   /* vis-network manipulation toolbar restyle */
   /* === vis-network built-in chrome (hidden / restyled) === */
-  /*  #50: the canvas container (tabindex 0) is where focus rests after the
-      label editor, popups and the recovery banner close. focusCanvasRegion()
-      moves it there from script and marks it data-programmatic-focus (cleared
-      on blur); because that focus follows a key press it matches
-      :focus-visible and the browser would frame the whole canvas. That frame
-      is noise while a selected node's breathing ring shows where focus is, so
-      it is hidden for the marked case only. A keyboard user who Tabs into the
-      canvas (marker absent) gets a deliberate inset accent frame instead, since
-      with nothing selected nothing else would show where focus is. */
-  #network .vis-network:focus-visible {
+  /*  #50, #54, #57: the canvas container (tabindex 0) is where focus rests
+      after a node click, the label editor, popups and the recovery banner. The
+      browser matches :focus-visible on it whenever a key follows (a click then
+      an arrow key, or script focus after Enter), which framed the whole canvas;
+      that frame is noise while the selected node's breathing ring shows where
+      focus is. So the canvas gets no outline by default, and the inset accent
+      frame appears only with data-tab-focus, set when focus arrived by Tab or
+      Shift+Tab (a keyboard user entering the map from a toolbar control, where
+      with nothing selected nothing else would show focus). A mouse interaction
+      or any script focus clears that entry state. */
+  #network .vis-network:focus,
+  #network .vis-network:focus-visible { outline: none; }
+  #network .vis-network[data-tab-focus]:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: -2px;
   }
-  #network .vis-network[data-programmatic-focus]:focus,
-  #network .vis-network[data-programmatic-focus]:focus-visible { outline: none; }
   .vis-network .vis-navigation .vis-button,
   .vis-manipulation,
   .vis-edit-mode {
@@ -863,23 +864,47 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     }, ch ? TAB_PING_MS : 0);
   }
 
+  /*  #57: show the canvas focus frame only when focus got there by Tab or
+      Shift+Tab. Recording is capture-phase and never prevents anything, so the
+      global Tab handler (chain a new node) is unaffected. Any other key means
+      the next focus is not a Tab entry; a mouse press also drops the marker,
+      since the clicked node's ring then shows focus. Keys pressed after
+      Tabbing in keep the frame, so a keyboard user does not lose it. A real
+      blur clears the marker, a window switch (canvas still the active
+      element) keeps it, so returning to the window changes nothing (#54). */
+  var lastKeyWasTab = false;
+  document.addEventListener("keydown", function (e) { lastKeyWasTab = e.key === "Tab"; }, true);
+  ["pointerdown", "mousedown"].forEach(function (t) {
+    document.addEventListener(t, function () {
+      lastKeyWasTab = false;
+      /*  Clicking the canvas while it already has focus fires no new focus
+          event, so end the Tab-entry state here as well. */
+      var net = document.querySelector("#network .vis-network");
+      if (net) net.removeAttribute("data-tab-focus");
+    }, true);
+  });
+  document.addEventListener("focusin", function (e) {
+    var t = e.target;
+    if (!(t && t.classList && t.classList.contains("vis-network"))) return;
+    if (lastKeyWasTab) t.setAttribute("data-tab-focus", "");
+    else t.removeAttribute("data-tab-focus");
+  }, true);
+  document.addEventListener("blur", function (e) {
+    var t = e.target;
+    if (!(t && t.classList && t.classList.contains("vis-network"))) return;
+    if (document.activeElement === t) return;
+    t.removeAttribute("data-tab-focus");
+  }, true);
+
   function focusCanvasRegion() {
     /*  vis-network makes its own container (.vis-network, tabindex 0) the
         focusable canvas; fall back to #network before it is built. */
     var net = document.querySelector("#network .vis-network") || document.getElementById("network");
     if (!net) return;
-    /*  Mark this focus as scripted so the CSS can hide the frame (#50); the
-        marker goes on the next blur, so a later Tab back in gets the frame. */
-    net.setAttribute("data-programmatic-focus", "");
-    net.addEventListener("blur", function clearMark() {
-      /*  Switching to another window blurs the canvas but leaves it the
-          active element; keep the marker so returning shows no frame. */
-      if (document.activeElement === net) return;
-      net.removeEventListener("blur", clearMark);
-      net.removeAttribute("data-programmatic-focus");
-    });
+    /*  Scripted focus is never a Tab entry (#50, #57), even when it runs from
+        inside a Tab keydown that was handled by the app. */
+    lastKeyWasTab = false;
     try { net.focus(); } catch (e) {}
-    if (document.activeElement !== net) net.removeAttribute("data-programmatic-focus");
   }
 
   /*  Non-blocking crash-recovery prompt: a small banner (NOT a modal) offering
@@ -2183,8 +2208,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     var t = popupOpeners.get(popup);
     popupOpeners.delete(popup);
     if (t && t.isConnected && t.offsetParent !== null) {
-      /*  The canvas goes through focusCanvasRegion() so it gets the scripted-
-          focus marker (no frame, #50) like every other return to it. */
+      /*  The canvas goes through focusCanvasRegion() so a return to it is never
+          taken for a Tab entry (no frame, #50, #57). */
       if (t.classList && t.classList.contains("vis-network")) focusCanvasRegion();
       else { try { t.focus(); } catch (e) {} }
     }

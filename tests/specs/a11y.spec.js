@@ -239,7 +239,68 @@ test.describe("no focus frame around the canvas (#50)", () => {
     await expect(canvas(app)).toBeFocused();
     // A window switch fires blur on the canvas while it stays the active element.
     await canvas(app).evaluate((el) => el.dispatchEvent(new FocusEvent("blur")));
-    await expect(canvas(app)).toHaveAttribute("data-programmatic-focus", "");
+    expect(hidden(await outline(app))).toBe(true);
+  });
+
+  test("a window switch after Tabbing in keeps the frame (#54, #57)", async ({ app }) => {
+    await loadMermaid(app, GRAPH);
+    await app.evaluate(() => { window.__apme.network.unselectAll(); if (document.activeElement) document.activeElement.blur(); });
+    await app.locator("#curve-select").focus();
+    await app.keyboard.press("Tab");
+    await expect(canvas(app)).toBeFocused();
+    expect(hidden(await outline(app))).toBe(false);
+    await canvas(app).evaluate((el) => el.dispatchEvent(new FocusEvent("blur")));
+    expect(hidden(await outline(app))).toBe(false);
+  });
+
+  test("a mouse click on a node then arrow keys and F leave no frame (#57)", async ({ app }) => {
+    await loadMermaid(app, GRAPH);
+    await app.waitForTimeout(100);
+    const p = await nodePagePos(app, await nodeIdByLabel(app, "Alpha"));
+    await app.mouse.click(p.x, p.y);
+    await expect(canvas(app)).toBeFocused();
+    await app.keyboard.press("ArrowRight");
+    await expect(canvas(app)).toBeFocused();
+    expect(hidden(await outline(app))).toBe(true);
+    await app.keyboard.press("f");
+    await expect(canvas(app)).toBeFocused();
+    expect(hidden(await outline(app))).toBe(true);
+  });
+
+  test("a mouse click on empty canvas then a key leaves no frame (#57)", async ({ app }) => {
+    await loadMermaid(app, GRAPH);
+    await app.waitForTimeout(100);
+    const box = await canvas(app).boundingBox();
+    await app.mouse.click(box.x + box.width - 20, box.y + box.height - 20);
+    await expect(canvas(app)).toBeFocused();
+    await app.keyboard.press("ArrowRight");
+    expect(hidden(await outline(app))).toBe(true);
+  });
+
+  // Decision: a mouse interaction ends the keyboard-entry state. The click puts
+  // the selection ring on a node, which shows where focus is, so a frame that
+  // survived the click would be the same noise as in #57.
+  test("Tab in, then a mouse click on a node and an arrow key: the frame is gone (#57)", async ({ app }) => {
+    await loadMermaid(app, GRAPH);
+    await app.waitForTimeout(100);
+    await app.evaluate(() => { window.__apme.network.unselectAll(); if (document.activeElement) document.activeElement.blur(); });
+    await app.locator("#curve-select").focus();
+    await app.keyboard.press("Tab");
+    await expect(canvas(app)).toBeFocused();
+    expect(hidden(await outline(app))).toBe(false);
+    const p = await nodePagePos(app, await nodeIdByLabel(app, "Alpha"));
+    await app.mouse.click(p.x, p.y);
+    await app.keyboard.press("ArrowRight");
+    await expect(canvas(app)).toBeFocused();
+    expect(hidden(await outline(app))).toBe(true);
+  });
+
+  test("Restore on the recovery banner leaves the canvas without an outline", async ({ app }) => {
+    await bannerUp(app);
+    await app.locator("#recovery-banner button", { hasText: /restore/i }).focus();
+    await app.keyboard.press("Enter");
+    await expect(canvas(app)).toBeFocused();
+    expect(hidden(await outline(app))).toBe(true);
   });
 
   const outline = (page) => canvas(page).evaluate((el) => {
