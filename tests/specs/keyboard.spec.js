@@ -355,3 +355,42 @@ test.describe("arrow keys retrace their steps (#48)", () => {
     expect(await target(app)).toBe(null);
   });
 });
+
+test.describe("the arrow-key trail is dropped when the selection changes otherwise (#51)", () => {
+  const selected = (app) => app.evaluate(() => window.__apme.network.getSelectedNodes()[0]);
+  async function click(app, id) {
+    const p = await nodePagePos(app, id);
+    await app.mouse.click(p.x, p.y);
+  }
+  async function start(app) {
+    await loadMermaid(app, NAV);
+    await app.evaluate(() => {
+      window.__apme.network.selectNodes(["s"]);
+      if (document.activeElement) document.activeElement.blur();
+    });
+  }
+
+  test("clicking another node and then A again forgets the step from S", async ({ app }) => {
+    await start(app);
+    await app.keyboard.press("ArrowRight");
+    expect(await selected(app)).toBe("a");
+    await click(app, "c");
+    expect(await selected(app)).toBe("c");
+    await click(app, "a");
+    expect(await selected(app)).toBe("a");
+    await app.keyboard.press("ArrowLeft");
+    expect(await selected(app)).toBe("b");
+  });
+
+  test("opening a file that reuses the ids forgets the trail", async ({ app }) => {
+    await start(app);
+    await app.keyboard.press("ArrowRight");
+    await loadMermaid(app, NAV);
+    await app.evaluate(() => {
+      window.__apme.network.selectNodes(["a"]);
+      if (document.activeElement) document.activeElement.blur();
+    });
+    await app.keyboard.press("ArrowLeft");
+    expect(await selected(app)).toBe("b");
+  });
+});

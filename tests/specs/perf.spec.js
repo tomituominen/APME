@@ -183,3 +183,80 @@ test.describe("#45 dragging a node on a large map", () => {
     expect(r.clips).toBeLessThan(noted);
   });
 });
+
+/*  Real maps have many noted nodes of many different sizes (box nodes size
+    to their label); a sprite cache that wipes itself at 60 entries rebuilt
+    most sprites on every frame, slower than no cache at all. */
+function genVaried(N) {
+  var s = 11;
+  var rnd = function () { s = (s * 16807) % 2147483647; return s / 2147483647; };
+  var pos = {}, notes = {}, out = ["flowchart RL"], lines = [], i;
+  for (i = 0; i < N; i++) { pos["n" + i] = [-(i % 15) * 300, Math.floor(i / 15) * 120]; notes["n" + i] = "note " + i; }
+  out.push("%% APM-DATA: " + JSON.stringify({ v: 1, dir: "RL", master: "n0", pos: pos, bends: {}, notes: notes }));
+  for (i = 0; i < N; i++) {
+    var len = 3 + Math.floor(rnd() * 38);
+    var l = "";
+    while (l.length < len) l += "abcdefghij ".charAt(Math.floor(rnd() * 11));
+    l = l.slice(0, len).trim() || "x";
+    out.push("  n" + i + (i % 4 === 0 ? '(("' + l + '"))' : '["' + l + '"]'));
+    if (i > 0) lines.push("  n" + Math.floor((i - 1) / 3) + " --- n" + i);
+  }
+  return "# Map\n\n```mermaid\n" + out.concat(lines).join("\n") + "\n```\n";
+}
+
+test.describe("note glow cache on a map with many different node sizes", () => {
+  test("a settled map repaints no glow from scratch, even with 150 distinct sizes", async ({ app }) => {
+    await loadMermaid(app, genVaried(150));
+    await app.evaluate(SPY);
+    const r = await app.evaluate(() => {
+      const A = window.__apme;
+      const sizes = new Set(A.nodes.getIds().map((id) => { const g = A.visNodeGeometry(id); return g.width + "x" + g.height; })).size;
+      A.network.selectNodes([A.nodes.getIds()[3]]);
+      for (let k = 0; k < 15; k++) A.visRedrawNow();   /* let the cache warm up */
+      window.__glowClips = 0;
+      for (let k = 0; k < 10; k++) A.visRedrawNow();
+      return { sizes, clips: window.__glowClips };
+    });
+    expect(r.sizes).toBeGreaterThan(100);
+    /*  Before: every frame rebuilt most sprites (over a thousand here). */
+    expect(r.clips).toBeLessThan(10);
+  });
+
+  test("zooming paints directly instead of building sprites for every frame", async ({ app }) => {
+    await loadMermaid(app, genVaried(150));
+    const r = await app.evaluate(() => {
+      const A = window.__apme;
+      A.network.selectNodes([A.nodes.getIds()[3]]);
+      for (let k = 0; k < 15; k++) A.visRedrawNow();
+      let canvases = 0;
+      const orig = document.createElement;
+      document.createElement = function (t) { if (String(t).toLowerCase() === "canvas") canvases++; return orig.apply(this, arguments); };
+      const el = document.querySelector("#network canvas");
+      const b = el.getBoundingClientRect();
+      for (let k = 0; k < 15; k++) {
+        el.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true, deltaY: 4, clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 }));
+        A.visRedrawNow();
+      }
+      document.createElement = orig;
+      return canvases;
+    });
+    /*  Before: every frame of the zoom allocated a canvas per noted node. */
+    expect(r).toBeLessThan(30);
+  });
+
+  test("image export paints glows directly, not from sprites", async ({ app }) => {
+    await loadMermaid(app, genVaried(12));
+    await app.evaluate(SPY);
+    const r = await app.evaluate(() => {
+      const A = window.__apme;
+      const noted = A.nodes.get().filter((n) => n._note).length;
+      A.renderExportImage("dark");          /* would warm a sprite cache */
+      window.__glowClips = 0;
+      A.renderExportImage("dark");
+      return { noted, clips: window.__glowClips };
+    });
+    /*  A blitted sprite resamples at fractional device pixels and softens
+        the rings; the export paints every glow itself, as before 1.3. */
+    expect(r.clips).toBeGreaterThanOrEqual(r.noted);
+  });
+});

@@ -169,6 +169,15 @@
   #network.adding-edge canvas { cursor: crosshair !important; }
   /* vis-network manipulation toolbar restyle */
   /* === vis-network built-in chrome (hidden / restyled) === */
+  /*  #50: the canvas container (tabindex 0) is where focus rests after the
+      label editor, popups and the recovery banner close. Because that focus
+      follows a key press it matches :focus-visible, and the browser would
+      frame the whole canvas. That frame is noise: the canvas has its own focus
+      indication (the selected node's breathing ring) and focus rests there
+      most of the time. Only this element is affected; buttons and fields
+      keep their outlines. */
+  #network .vis-network:focus,
+  #network .vis-network:focus-visible { outline: none; }
   .vis-network .vis-navigation .vis-button,
   .vis-manipulation,
   .vis-edit-mode {
@@ -1024,6 +1033,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       layoutDirection = st.dir;
       setExportCurve(st.curve);
       recomputeNextNodeId();
+      _navTrail.length = 0;
       var keep = sel.filter(function (id) { return !!nodes.get(id); });
       try {
         if (keep.length) network.selectNodes(keep, false); else network.unselectAll();
@@ -1185,6 +1195,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     var sel = (network.getSelectedNodes && network.getSelectedNodes()) || [];
     var now = sel.length > 0 ? sel[0] : null;
     if (now === currentSelectedNode) return;
+    if (!_navStepping) _navTrail.length = 0;
     prevSelectedNode = currentSelectedNode;
     currentSelectedNode = now;
   }
@@ -1818,6 +1829,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   var _navTrail = [];
   var _connectTrail = [];
   var NAV_TRAIL_MAX = 200;
+  /*  True while navigateSelection itself changes the selection, so
+      trackSelection can tell an arrow step from any other change (click,
+      creation, undo, load) and drop the stale trail (#51). */
+  var _navStepping = false;
 
   function liesInDirection(fromId, toId, direction) {
     var p;
@@ -1863,8 +1878,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         return (typeof a.x === "number" ? a.x : 0) - (typeof b.x === "number" ? b.x : 0);
       });
       var firstId = sorted[0].id;
+      _navStepping = true;
       try { network.selectNodes([firstId], false); } catch (e) {}
-      trackSelection();
+      try { trackSelection(); } finally { _navStepping = false; }
       /*  Selection only: the viewport is intentionally left where it is so
           arrow-key navigation moves the highlight, not the graph. */
       return;
@@ -1873,8 +1889,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     var targetId = stepInDirection(_navTrail, currentId, direction);
     if (targetId == null) return;
 
+    _navStepping = true;
     try { network.selectNodes([targetId], false); } catch (e) {}
-    trackSelection();
+    try { trackSelection(); } finally { _navStepping = false; }
     /*  Selection only: don't re-centre the viewport on the target. Arrow
         keys move the highlight between nodes; the graph stays put. */
   }
@@ -3484,72 +3501,100 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     var O = NOTE_GLOW_OUTSET;
     var tf = null;
     try { tf = ctx.getTransform(); } catch (e) {}
-    /*  Only an un-rotated, positive-scale transform can use sprites. */
-    var spriteOk = !!(tf && tf.a > 0 && tf.b === 0 && tf.c === 0 && tf.d === tf.a);
+    /*  Only an un-rotated, positive-scale transform can use sprites, and
+        never for an image export: that is a one-off, and blitting a sprite
+        at fractional device pixels would resample (soften) the rings. */
+    var spriteOk = !_exportTheme && !!(tf && tf.a > 0 && tf.b === 0 && tf.c === 0 && tf.d === tf.a);
     var devScale = spriteOk ? tf.a : 1;
+    /*  While the zoom is changing every frame would need new sprites; paint
+        directly (as before 1.3) and only build once the scale has settled. */
+    var scaleKey = scale.toFixed(4);
+    var settled = scaleKey === _glowLastScale;
+    _glowLastScale = scaleKey;
+    var builds = 0;
     nodes.forEach(function (n) {
       if (!n || typeof n._note !== "string" || n._note.length === 0) return;
       var g = visNodeGeometry(n.id);
       if (!g) return;
       var cx = g.x, cy = g.y;
-
-      /*  Clip to everything OUTSIDE the node body: a generous rect around
-          the node, minus the body path, via the even-odd rule. The glow's
-          blur then only shows in the surround, never over the node. */
-      var ext = Math.max(g.width || 0, g.height || 0, 120) +
-                O + (NOTE_GLOW_BLUR + NOTE_GLOW_RING) / scale + 40;
       var glow = noteGlowColor(n);
+
+      /*  Half-size of the area the glow can touch: the node body plus the
+          outset ring and the blur (about 3 sigma), with a little spare. */
+      var m = O + (2 * NOTE_GLOW_BLUR + NOTE_GLOW_RING) / scale + 4;
+      var hx = (g.width || 0) / 2, hy = (g.height || 0) / 2;
+      var bbOff = "";
+      if (n._db) {
+        var bb = nodeBBox(n.id);
+        if (!bb) return;
+        var o4 = [bb.left - cx, bb.right - cx, bb.top - cy, bb.bottom - cy];
+        hx = Math.max(hx, Math.abs(o4[0]), Math.abs(o4[1]));
+        hy = Math.max(hy, Math.abs(o4[2]), Math.abs(o4[3]));
+        bbOff = o4.map(function (v) { return v.toFixed(2); }).join(",");
+      }
+      hx = Math.max(hx, 1) + m; hy = Math.max(hy, 1) + m;
 
       /*  A clipped, blurred stroke per noted node is very costly to
           rasterise (about 1 ms each), and it was redone on every frame,
           including the ~60 per second of the breathing selection ring, so
           a map with many notes crawled while typing (#44). The glow looks
           the same for every node of one shape, size and colour wherever it
-          sits, so paint it once into a small sprite and blit that. */
+          sits, so paint it once into a small sprite (just big enough for
+          that node) and blit that. Sprites live in a byte-bounded LRU
+          cache, so a map with many differently sized nodes keeps them. */
       if (spriteOk) {
-        var bbOff = "";
-        if (n._db) {
-          var bb = nodeBBox(n.id);
-          if (!bb) return;
-          bbOff = [bb.left - cx, bb.right - cx, bb.top - cy, bb.bottom - cy].map(function (v) { return v.toFixed(2); }).join(",");
-        }
         var key = [n._db ? "db" : n.shape === "circle" ? "c" : "b", (g.width || 0).toFixed(2), (g.height || 0).toFixed(2),
-                   (g.radius || 0).toFixed(2), bbOff, glow, scale.toFixed(4), devScale.toFixed(4)].join("|");
-        var sp = _glowSprites[key];
-        if (!sp) {
-          if (_glowSpriteCount >= GLOW_SPRITE_MAX) { _glowSprites = Object.create(null); _glowSpriteCount = 0; }
-          var px = Math.ceil(2 * ext * devScale);
-          var cv = document.createElement("canvas");
-          cv.width = px; cv.height = px;
-          var sctx = cv.getContext("2d");
-          if (sctx && px > 0 && px <= 4096) {
-            sctx.scale(devScale, devScale);
-            sctx.translate(ext - cx, ext - cy);
-            paintNoteGlow(sctx, n, g, ext, glow, scale);
-            sp = _glowSprites[key] = cv;
-            _glowSpriteCount++;
+                   (g.radius || 0).toFixed(2), bbOff, glow, scaleKey, devScale.toFixed(4)].join("|");
+        var sp = _glowSprites.get(key);
+        if (sp) {
+          _glowSprites.delete(key); _glowSprites.set(key, sp);   /* most recently used */
+        } else if (settled && builds < GLOW_BUILDS_PER_FRAME) {
+          var pw = Math.ceil(2 * hx * devScale), ph = Math.ceil(2 * hy * devScale);
+          if (pw > 0 && ph > 0 && pw <= 4096 && ph <= 4096 && pw * ph * 4 <= GLOW_SPRITE_BYTES / 4) {
+            var cv = document.createElement("canvas");
+            cv.width = pw; cv.height = ph;
+            var sctx = cv.getContext("2d");
+            if (sctx) {
+              sctx.scale(devScale, devScale);
+              sctx.translate(hx - cx, hy - cy);
+              paintNoteGlow(sctx, n, g, hx, hy, glow, scale);
+              builds++;
+              sp = cv;
+              _glowSprites.set(key, sp);
+              _glowSpriteBytes += pw * ph * 4;
+              while (_glowSpriteBytes > GLOW_SPRITE_BYTES && _glowSprites.size > 1) {
+                var oldest = _glowSprites.keys().next().value;
+                var old = _glowSprites.get(oldest);
+                _glowSprites.delete(oldest);
+                _glowSpriteBytes -= old.width * old.height * 4;
+              }
+            }
           }
         }
         if (sp) {
           ctx.save();
           ctx.setTransform(1, 0, 0, 1, 0, 0);
-          ctx.drawImage(sp, tf.a * (cx - ext) + tf.e, tf.d * (cy - ext) + tf.f);
+          /*  Whole device pixels keep the ring crisp (a fractional blit
+              resamples it); the shift is at most half a device pixel. */
+          ctx.drawImage(sp, Math.round(tf.a * (cx - hx) + tf.e), Math.round(tf.d * (cy - hy) + tf.f));
           ctx.restore();
           return;
         }
       }
-      paintNoteGlow(ctx, n, g, ext, glow, scale);
+      paintNoteGlow(ctx, n, g, hx, hy, glow, scale);
     });
   }
 
-  var _glowSprites = Object.create(null);
-  var _glowSpriteCount = 0;
-  var GLOW_SPRITE_MAX = 60;
+  var _glowSprites = new Map();       /* insertion order = least recently used first */
+  var _glowSpriteBytes = 0;
+  var _glowLastScale = "";
+  var GLOW_SPRITE_BYTES = 64 * 1024 * 1024;   /* memory bound of the cache */
+  var GLOW_BUILDS_PER_FRAME = 24;     /* spread a cold cache over a few frames */
 
-  function paintNoteGlow(ctx, n, g, ext, glow, scale) {
+  function paintNoteGlow(ctx, n, g, hx, hy, glow, scale) {
     ctx.save();
     ctx.beginPath();
-    ctx.rect(g.x - ext, g.y - ext, 2 * ext, 2 * ext);
+    ctx.rect(g.x - hx, g.y - hy, 2 * hx, 2 * hy);
     traceNodeOutline(ctx, n, g, 0);
     ctx.clip("evenodd");
     ctx.strokeStyle = glow;
@@ -4581,6 +4626,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     }
     nodes.clear();
     edges.clear();
+    _navTrail.length = 0;
+    _connectTrail.length = 0;
     nextNodeId = 1;
     fileHandle = null;   /* a new graph isn't tied to the previously-open file */
     updateEmptyHint();

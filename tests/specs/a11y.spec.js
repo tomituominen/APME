@@ -228,3 +228,44 @@ test.describe("shortcut hint on small screens (#47)", () => {
     expect(split).toEqual([]);
   });
 });
+
+test.describe("no focus frame around the canvas (#50)", () => {
+  const outline = (page) => canvas(page).evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { style: cs.outlineStyle, width: cs.outlineWidth };
+  });
+  const hidden = (o) => o.style === "none" || parseFloat(o.width) === 0;
+
+  test("after renaming with R, type, Enter the canvas is focused without an outline", async ({ app }) => {
+    await loadMermaid(app, GRAPH);
+    await app.evaluate(() => { window.__apme.network.selectNodes(["a"]); if (document.activeElement) document.activeElement.blur(); });
+    await app.keyboard.press("r");
+    await expect(app.locator("#inline-editor")).toBeFocused();
+    await app.keyboard.type("Beta");
+    await app.keyboard.press("Enter");
+    await expect(canvas(app)).toBeFocused();
+    expect(hidden(await outline(app))).toBe(true);
+  });
+
+  test("after Escape from the colour picker the canvas has no outline", async ({ app }) => {
+    await openPicker(app);
+    await app.locator("#color-picker button.swatch").first().focus();
+    await app.keyboard.press("Escape");
+    await expect(canvas(app)).toBeFocused();
+    expect(hidden(await outline(app))).toBe(true);
+  });
+
+  test("guard: a toolbar button focused from the keyboard keeps its focus outline", async ({ app }) => {
+    await loadMermaid(app, GRAPH);
+    await canvas(app).focus();
+    await app.keyboard.press("Shift");
+    await app.locator("#btn-new").focus();
+    const info = await app.evaluate(() => {
+      const el = document.activeElement, cs = getComputedStyle(el);
+      return { tag: el.tagName, fv: el.matches(":focus-visible"), style: cs.outlineStyle, width: cs.outlineWidth };
+    });
+    expect(info.tag).toBe("BUTTON");
+    expect(info.fv).toBe(true);
+    expect(hidden(info)).toBe(false);
+  });
+});
