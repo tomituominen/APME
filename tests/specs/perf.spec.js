@@ -238,6 +238,27 @@ test.describe("note glow cache on a map with many different node sizes", () => {
     expect(r.clips).toBeLessThan(10);
   });
 
+  test("a map zoomed far out still repaints no glow from scratch (#55)", async ({ app }) => {
+    await loadMermaid(app, genVaried(150));
+    await app.evaluate(SPY);
+    const r = await app.evaluate(() => {
+      const A = window.__apme;
+      /*  The blur is NOTE_GLOW_BLUR / scale output pixels wide, so far out
+          a glow's halo is hundreds of pixels across; one full-size sprite per
+          node size filled the cache after about 80 of them, and the rest were
+          painted directly on every frame (a fitted 400 node map did that). */
+      A.network.moveTo({ scale: 0.1, animation: false });
+      A.network.selectNodes([A.nodes.getIds()[3]]);
+      for (let k = 0; k < 15; k++) A.visRedrawNow();   /* let the cache warm up */
+      window.__glowClips = 0;
+      for (let k = 0; k < 10; k++) A.visRedrawNow();
+      return { clips: window.__glowClips, scale: A.network.getScale() };
+    });
+    expect(r.scale).toBeCloseTo(0.1, 2);
+    /*  Before: dozens of clips per frame (68 to 77 at 150 nodes). */
+    expect(r.clips).toBeLessThan(10);
+  });
+
   test("zooming paints directly instead of building sprites for every frame", async ({ app }) => {
     await loadMermaid(app, genVaried(150));
     const r = await app.evaluate(() => {

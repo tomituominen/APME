@@ -3560,8 +3560,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     var scaleKey = scale.toFixed(4);
     var settled = scaleKey === _glowLastScale;
     _glowLastScale = scaleKey;
-    var builds = 0;
+    _glowBuilds = 0;
     _glowFrame++;
+    var lowRes = Math.max(1, Math.min(GLOW_MAX_DOWNSCALE, Math.floor(NOTE_GLOW_BLUR / scale / 2 / GLOW_MIN_SIGMA_PX)));
     /*  The visible rectangle in canvas units, so a glow that cannot reach
         the screen is neither painted nor built. On a map that does not fit
         the view (a fresh load starts at scale 1, before the fit) that is
@@ -3573,6 +3574,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       vl = -tf.e / tf.a; vr = (cvs.width - tf.e) / tf.a;
       vt = -tf.f / tf.d; vb = (cvs.height - tf.f) / tf.d;
     }
+    var layerCtx = null, rings = [];
     nodes.forEach(function (n) {
       if (!n || typeof n._note !== "string" || n._note.length === 0) return;
       var g = visNodeGeometry(n.id);
@@ -3598,7 +3600,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         hy = Math.max(hy, Math.abs(o4[2]), Math.abs(o4[3]));
         bbOff = o4.map(function (v) { return v.toFixed(2); }).join(",");
       }
-      hx = Math.max(hx, 1) + m; hy = Math.max(hy, 1) + m;
+      var bodyHx = Math.max(hx, 1), bodyHy = Math.max(hy, 1);
+      hx = bodyHx + m; hy = bodyHy + m;
       if (cx + hx < vl || cx - hx > vr || cy + hy < vt || cy - hy > vb) return;   /* off screen */
 
       /*  A clipped, blurred stroke per noted node is very costly to
@@ -3612,45 +3615,99 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       if (spriteOk) {
         var key = [n._db ? "db" : n.shape === "circle" ? "c" : "b", (g.width || 0).toFixed(2), (g.height || 0).toFixed(2),
                    (g.radius || 0).toFixed(2), bbOff, glow, scaleKey, devScale.toFixed(4)].join("|");
-        var sp = _glowSprites.get(key);
-        if (sp) {
-          _glowSprites.delete(key); _glowSprites.set(key, sp);   /* most recently used */
-          sp._frame = _glowFrame;
-        } else if (settled && builds < GLOW_BUILDS_PER_FRAME) {
-          var pw = Math.ceil(2 * hx * devScale), ph = Math.ceil(2 * hy * devScale);
-          if (pw > 0 && ph > 0 && pw <= 4096 && ph <= 4096 && pw * ph * 4 <= GLOW_SPRITE_BYTES / 4 && glowRoom(pw * ph * 4)) {
-            var cv = document.createElement("canvas");
-            cv.width = pw; cv.height = ph;
-            var sctx = cv.getContext("2d");
-            if (sctx) {
-              sctx.scale(devScale, devScale);
-              sctx.translate(hx - cx, hy - cy);
-              paintNoteGlow(sctx, n, g, hx, hy, glow, scale);
-              builds++;
-              sp = cv;
-              sp._frame = _glowFrame;
-              _glowSprites.set(key, sp);
-              _glowSpriteBytes += pw * ph * 4;
-            }
+        if (lowRes === 1) {
+          var sp = glowSprite(key, n, g, hx, hy, glow, scale, devScale, 1, "", settled);
+          if (sp) { blitGlowSprite(ctx, tf, sp, cx, cy); return; }
+        } else {
+          /*  Zoomed far out the blur is hundreds of pixels wide, so the sprite
+              holding it would be huge (a few hundred sprites then overflow the
+              cache and every glow is painted directly, every frame). A blur has
+              no fine detail: cache the halo at 1/lowRes resolution and the
+              crisp ring, which is small, at full resolution. Blitting hundreds
+              of full-size halos would still cost most of a second a frame
+              without a GPU, so the halos are summed into one low-resolution
+              layer that is blitted once (the halos are faint, so the order
+              they and the rings are painted in does not show). */
+          var halo = glowSprite(key + "|h", n, g, hx, hy, glow, scale, devScale, lowRes, "halo", settled);
+          var rm = O + NOTE_GLOW_RING / scale + 2 / ta;
+          var ring = halo && glowSprite(key + "|r", n, g, bodyHx + rm, bodyHy + rm, glow, scale, devScale, 1, "ring", settled);
+          if (halo && ring) {
+            if (!layerCtx) layerCtx = glowLayer(cvs, lowRes);
+            layerCtx.drawImage(halo, Math.round((tf.a * cx + tf.e) / lowRes) - halo._px, Math.round((tf.d * cy + tf.f) / lowRes) - halo._py);
+            rings.push(ring, cx, cy);
+            return;
           }
-        }
-        if (sp) {
-          ctx.save();
-          ctx.setTransform(1, 0, 0, 1, 0, 0);
-          /*  Whole device pixels keep the ring crisp (a fractional blit
-              resamples it); the shift is at most half a device pixel. */
-          ctx.drawImage(sp, Math.round(tf.a * (cx - hx) + tf.e), Math.round(tf.d * (cy - hy) + tf.f));
-          ctx.restore();
-          return;
         }
       }
       paintNoteGlow(ctx, n, g, hx, hy, glow, scale);
     });
+    if (layerCtx) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(_glowLayer, 0, 0, _glowLayer.width * lowRes, _glowLayer.height * lowRes);
+      ctx.restore();
+    }
+    for (var ri = 0; ri < rings.length; ri += 3) blitGlowSprite(ctx, tf, rings[ri], rings[ri + 1], rings[ri + 2]);
+  }
+
+  /*  The low-resolution layer the far-out halos are summed into: a cleared
+      canvas of the view at 1/res size, reused from frame to frame. */
+  var _glowLayer = null;
+  function glowLayer(cvs, res) {
+    var w = Math.ceil(cvs.width / res), h = Math.ceil(cvs.height / res);
+    if (!_glowLayer || _glowLayer.width !== w || _glowLayer.height !== h) {
+      _glowLayer = document.createElement("canvas");
+      _glowLayer.width = w; _glowLayer.height = h;
+    }
+    var lctx = _glowLayer.getContext("2d");
+    lctx.clearRect(0, 0, w, h);
+    return lctx;
+  }
+
+  /*  A cached glow sprite (halo or ring or both) for the node geometry `key`
+      describes, built on first use. `res` is the sprite's downscale factor.
+      Returns null when it cannot be had this frame (not settled, over the
+      per-frame build limit or the memory budget): the caller paints directly. */
+  function glowSprite(key, n, g, hx, hy, glow, scale, devScale, res, part, settled) {
+    var sp = _glowSprites.get(key);
+    if (sp) {
+      _glowSprites.delete(key); _glowSprites.set(key, sp);   /* most recently used */
+      sp._frame = _glowFrame;
+      return sp;
+    }
+    if (!settled || _glowBuilds >= GLOW_BUILDS_PER_FRAME) return null;
+    var s = devScale / res;                       /* sprite pixels per canvas unit */
+    var pw = 2 * Math.ceil(hx * s), ph = 2 * Math.ceil(hy * s);   /* even: the node centre is on a pixel edge */
+    if (!(pw > 0 && ph > 0 && pw <= 4096 && ph <= 4096 && pw * ph * 4 <= GLOW_SPRITE_BYTES / 4 && glowRoom(pw * ph * 4))) return null;
+    var cv = document.createElement("canvas");
+    cv.width = pw; cv.height = ph;
+    var sctx = cv.getContext("2d");
+    if (!sctx) return null;
+    var ehx = pw / (2 * s), ehy = ph / (2 * s);   /* the whole pixels' worth of half size */
+    sctx.scale(s, s);
+    sctx.translate(ehx - g.x, ehy - g.y);
+    paintNoteGlow(sctx, n, g, ehx, ehy, glow, scale, part, res);
+    _glowBuilds++;
+    cv._frame = _glowFrame;
+    cv._k = res; cv._px = pw / 2; cv._py = ph / 2;
+    _glowSprites.set(key, cv);
+    _glowSpriteBytes += pw * ph * 4;
+    return cv;
+  }
+
+  function blitGlowSprite(ctx, tf, sp, cx, cy) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    /*  Whole device pixels keep the ring crisp (a fractional blit resamples
+        it); the node's centre moves by at most half a device pixel. */
+    ctx.drawImage(sp, Math.round(tf.a * cx + tf.e) - sp._px * sp._k, Math.round(tf.d * cy + tf.f) - sp._py * sp._k, sp.width * sp._k, sp.height * sp._k);
+    ctx.restore();
   }
 
   var _glowSprites = new Map();       /* insertion order = least recently used first */
   var _glowSpriteBytes = 0;
   var _glowLastScale = "";
+  var _glowBuilds = 0;                /* sprites built this frame */
   var _glowFrame = 0;                 /* counts drawNoteGlows calls; sprites remember the last one that used them */
 
   /*  Make room for a sprite of `bytes`, evicting the least recently used.
@@ -3670,19 +3727,37 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   }
   var GLOW_SPRITE_BYTES = 64 * 1024 * 1024;   /* memory bound of the cache */
   var GLOW_REACH_MAX_PX = 320;       /* longest halo reach a sprite or clip allows, in output px */
+  var GLOW_MIN_SIGMA_PX = 6;         /* halo sprites keep at least this blur sigma, in their own pixels */
+  var GLOW_MAX_DOWNSCALE = 8;
   var GLOW_BUILDS_PER_FRAME = 24;     /* spread a cold cache over a few frames */
 
-  function paintNoteGlow(ctx, n, g, hx, hy, glow, scale) {
+  /*  `part` is "" (ring and halo, the default), "ring" (the crisp ring only)
+      or "halo" (the blur only, painted at 1/res resolution into a sprite
+      whose transform scales by 1/res: the shadow is then the stroke's
+      shadow moved aside, so the ring itself is not drawn). */
+  function paintNoteGlow(ctx, n, g, hx, hy, glow, scale, part, res) {
+    res = res || 1;
     ctx.save();
     ctx.beginPath();
     ctx.rect(g.x - hx, g.y - hy, 2 * hx, 2 * hy);
     traceNodeOutline(ctx, n, g, 0);
     ctx.clip("evenodd");
     ctx.strokeStyle = glow;
-    ctx.shadowColor = glow;
-    ctx.shadowBlur = NOTE_GLOW_BLUR / scale;
     ctx.lineWidth = NOTE_GLOW_RING / scale;
     ctx.lineJoin = "round";
+    if (part !== "ring") {
+      ctx.shadowColor = glow;
+      ctx.shadowBlur = NOTE_GLOW_BLUR / scale / res;
+    }
+    var aside = 0;
+    if (part === "halo") {
+      /*  Shadow offsets are in sprite pixels, not canvas units. Far enough
+          that the stroke itself, and the shadow's own spread, miss the sprite. */
+      var sp = ctx.getTransform().a;
+      aside = Math.ceil(2 * hx * sp + 3 * ctx.shadowBlur + 8);
+      ctx.shadowOffsetX = aside;
+      ctx.translate(-aside / sp, 0);
+    }
     for (var p = 0; p < NOTE_GLOW_PASSES; p++) {
       ctx.beginPath();
       traceNodeOutline(ctx, n, g, NOTE_GLOW_OUTSET);
