@@ -201,3 +201,55 @@ test("Copy falls back to a download where the clipboard is unavailable", async (
   expect(download.suggestedFilename()).toBe("sample-graph.png");
   await expect(app.locator("#status")).toContainText("downloaded instead");
 });
+
+/*  A map too big for 2x is exported at a smaller scale (about 0.13 output
+    pixels per canvas unit here), where each glow's halo fades out in steps
+    of one 8-bit level. Chromium does not add such faint shadow pixels up
+    where glows overlap, so a dense map exported from it lost much of its
+    glow (#61). Twenty noted nodes stacked on one spot against one: the
+    extra light is the halos adding up (their rings and badges cover each
+    other). Every map has twenty notes, the rest on a far corner, so the
+    legend and with it the export scale stay the same; light is measured
+    around the stack against the map with all notes on the corner. On macOS
+    WebKit gives 8.2 times the light of one glow; Chromium gave 1.5 before
+    the fix and 9.0 after. */
+test.describe("export glow far out", () => {
+test.use({ deviceScaleFactor: 1 });   /* the export's glow blur widens with the pixel ratio */
+test("an exported dense map far out keeps its glow where glows overlap (#61)", async ({ app }) => {
+  test.setTimeout(60000);
+  const K = 20, C = 15000;
+  const map = (here) => {
+    const pos = { a: [-C, -C], b: [C, C] }, notes = {}, out = ["flowchart LR"];
+    for (let i = 0; i < K; i++) {
+      pos["n" + i] = [0, 0]; pos["m" + i] = [C, -C];
+      notes[(i < here ? "n" : "m") + i] = "x";
+    }
+    out.push("%% APM-DATA: " + JSON.stringify({ v: 1, dir: "LR", master: "a", pos, bends: {}, notes }));
+    out.push('  a(("a"))', '  b["b"]');
+    for (let i = 0; i < K; i++) out.push(`  n${i}["node"]`, `  m${i}["node"]`);
+    return out.join("\n");
+  };
+  const light = {};
+  for (const [name, here] of [["bare", 0], ["one", 1], ["all", K]]) {
+    await loadMermaid(app, map(here));
+    light[name] = await app.evaluate(([name, R]) => {
+      const A = window.__apme;
+      A.renderExportImage("dark");   /* measures nodes the same way the next render does */
+      const c = A.renderExportImage("dark");
+      const b = A.exportBounds({ aura: true }), f = c.width / b.w;
+      const x0 = Math.round((0 - b.cx) * f + c.width / 2) - R, y0 = Math.round((0 - b.cy) * f + b.h * f / 2) - R;
+      const d = c.getContext("2d").getImageData(x0, y0, 2 * R, 2 * R).data;
+      if (name === "bare") { window.__bareExport = { d, w: c.width, h: c.height }; return { f }; }
+      const B = window.__bareExport;
+      if (B.w !== c.width || B.h !== c.height) return { f, light: -1 };
+      let t = 0;
+      for (let i = 0; i < d.length; i += 4) t += Math.max(0, d[i] + d[i + 1] + d[i + 2] - B.d[i] - B.d[i + 1] - B.d[i + 2]);
+      return { f, light: t };
+    }, [name, 400]);
+  }
+  const ratio = light.all.light / light.one.light;
+  expect(light.bare.f, "exported well below 2x").toBeLessThan(0.2);
+  expect(light.one.light, "the glow shows").toBeGreaterThan(10000);
+  expect(ratio, `${K} stacked glows give ${light.all.light}, one gives ${light.one.light}`).toBeGreaterThan(4);
+});
+});

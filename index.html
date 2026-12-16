@@ -3551,11 +3551,15 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     var O = NOTE_GLOW_OUTSET;
     var tf = null;
     try { tf = ctx.getTransform(); } catch (e) {}
-    /*  Only an un-rotated, positive-scale transform can use sprites, and
-        never for an image export: that is a one-off, and blitting a sprite
-        at fractional device pixels would resample (soften) the rings. */
-    var spriteOk = !_exportTheme && !!(tf && tf.a > 0 && tf.b === 0 && tf.c === 0 && tf.d === tf.a);
-    var devScale = spriteOk ? tf.a : 1;
+    /*  Only an un-rotated, positive-scale transform can use sprites or the
+        low-resolution halo layer. An image export uses no sprites: it is a
+        one-off, and blitting a sprite at fractional device pixels would
+        resample (soften) the rings. Its halos far out still go through the
+        layer where faint shadows do not add up (#61), and its rings are
+        painted directly. */
+    var layerOk = !!(tf && tf.a > 0 && tf.b === 0 && tf.c === 0 && tf.d === tf.a);
+    var spriteOk = !_exportTheme && layerOk;
+    var devScale = layerOk ? tf.a : 1;
     var ta = (tf && tf.a > 0) ? tf.a : scale;    /* canvas units to output pixels */
     /*  While the zoom is changing every frame would need new sprites; paint
         directly (as before 1.3) and only build once the scale has settled. */
@@ -3619,11 +3623,11 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
           sits, so paint it once into a small sprite (just big enough for
           that node) and blit that. Sprites live in a byte-bounded LRU
           cache, so a map with many differently sized nodes keeps them. */
-      if (spriteOk) {
+      if (layerOk) {
         var key = [n._db ? "db" : n.shape === "circle" ? "c" : "b", (g.width || 0).toFixed(2), (g.height || 0).toFixed(2),
                    (g.radius || 0).toFixed(2), bbOff, glow, scaleKey, devScale.toFixed(4)].join("|");
         if (lowRes === 1) {
-          var sp = glowSprite(key, n, g, hx, hy, glow, scale, devScale, 1, "", settled);
+          var sp = spriteOk && glowSprite(key, n, g, hx, hy, glow, scale, devScale, 1, "", settled);
           if (sp) { blitGlowSprite(ctx, tf, sp, cx, cy); return; }
         } else {
           /*  Zoomed far out the blur is hundreds of pixels wide, so the sprite
@@ -3635,14 +3639,14 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
               without a GPU, so the halos are summed into one low-resolution
               layer that is blitted once (the halos are faint, so the order
               they and the rings are painted in does not show). */
-          var halo = glowSprite(key + "|h", n, g, hx, hy, glow, scale, devScale, lowRes, "halo", settled);
+          var halo = spriteOk ? glowSprite(key + "|h", n, g, hx, hy, glow, scale, devScale, lowRes, "halo", settled) : null;
           var rm = O + NOTE_GLOW_RING / scale + 2 / ta;
           var lx = Math.round((tf.a * cx + tf.e) / lowRes), ly = Math.round((tf.d * cy + tf.f) / lowRes);
           var ringArgs = [n, g, bodyHx + rm, bodyHy + rm, glow];
           if (halo) {
             if (!layerCtx) layerCtx = glowLayer(cvs, lowRes);
             layerCtx.drawImage(halo, lx - halo._px, ly - halo._py);
-            rings.push(glowSprite(key + "|r", n, g, bodyHx + rm, bodyHy + rm, glow, scale, devScale, 1, "ring", settled), cx, cy, ringArgs);
+            rings.push(spriteOk && glowSprite(key + "|r", n, g, bodyHx + rm, bodyHy + rm, glow, scale, devScale, 1, "ring", settled), cx, cy, ringArgs);
             return;
           }
           /*  No halo sprite yet. Far out a halo's tail is under one 8-bit step
@@ -3671,7 +3675,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
               layerCtx.restore();
             }
             _glowDirectMs += performance.now() - th;
-            rings.push(glowSprite(key + "|r", n, g, bodyHx + rm, bodyHy + rm, glow, scale, devScale, 1, "ring", settled), cx, cy, ringArgs);
+            rings.push(spriteOk && glowSprite(key + "|r", n, g, bodyHx + rm, bodyHy + rm, glow, scale, devScale, 1, "ring", settled), cx, cy, ringArgs);
             return;
           }
         }
