@@ -30,6 +30,9 @@ const HOOK = `
       visRedrawNow: visRedrawNow,
       paintNoteGlow: paintNoteGlow,
       noteGlowColor: noteGlowColor,
+      // Pretend faint shadows do (true) or do not (false) add up, or measure
+      // again (null); see glowShadowsAddUp. A no-op on builds without it.
+      setGlowShadowsAddUp: function (v) { if (typeof _glowShadowsAddUp !== "undefined") _glowShadowsAddUp = v; },
       renderExportImage: renderExportImage,
       exportBounds: exportBounds,
       viewSize: viewSize,

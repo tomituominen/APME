@@ -76,7 +76,10 @@ for (const scale of [0.15, 0.1]) {
     browser's 8-bit blur mask: the halo came out about a third dimmer and
     shorter. The reference is the app's own direct paint: the first frame
     after a zoom change paints every glow directly (no sprites yet), the
-    following ones use the cache. Each is measured against the same view
+    following ones use the cache. Since #59 that first frame shrinks halos
+    the same way as the cache where faint shadows do not add up (Chromium),
+    so here it is made to paint them straight onto the view, which for one
+    lone glow is what the cache should match. Each is measured against the same view
     without the note (the canvas also draws a dot grid). 7d0e586 gave 0.62
     of the direct light in Chromium at scale 0.15 (0.85 in WebKit, which this
     does not catch). Now: 0.93 to 1.06 on macOS; on Linux 0.85 (Chromium) and
@@ -100,8 +103,10 @@ for (const scale of [0.3, 0.15]) {
       const cv = document.querySelector("#network canvas");
       const grab = () => cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
       net.moveTo({ scale: s, position: { x: 0, y: 0 }, animation: false });
+      A.setGlowShadowsAddUp(true);   /* the plain direct paint, even in Chromium */
       A.visRedrawNow();
       const direct = grab();
+      A.setGlowShadowsAddUp(null);
       for (let i = 0; i < 6; i++) { A.visRedrawNow(); await new Promise((d) => setTimeout(d, 30)); }
       const cached = grab();
       A.nodes.update({ id: "a", _note: "" });
