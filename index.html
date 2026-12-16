@@ -2102,12 +2102,48 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       Also restores a VISIBLE font: a database node paints its label itself
       and hides vis's with a transparent font, so switching away must put the
       colour back or the box/circle text stays invisible. */
+  /*  The drop shadow under every node, in device px on a 2x screen (see
+      shadowScale). vis-network sets it on the canvas as it is, so it lives
+      in the global node options and is reset when the pixel ratio changes
+      (followNodeShadow) and around an export (#65). The database shape
+      paints the same shadow itself. */
+  var NODE_SHADOW_COLOR = "rgba(0,0,0,0.45)";
+  var NODE_SHADOW_BLUR = 10;
+  var NODE_SHADOW_Y = 4;
+  function nodeShadow(f) {
+    if (f == null) f = shadowScale();
+    return { enabled: true, color: NODE_SHADOW_COLOR, size: NODE_SHADOW_BLUR * f, x: 0, y: NODE_SHADOW_Y * f };
+  }
+  var _nodeShadowSize = null;   /* the size the network's options carry */
+  function applyNodeShadow(f) {
+    var sh = nodeShadow(f);
+    if (!network || sh.size === _nodeShadowSize) return;
+    _nodeShadowSize = sh.size;
+    network.setOptions({ nodes: { shadow: sh } });
+  }
+  /*  Window moved to a screen with another pixel ratio: the canvas follows
+      on its own and redraws, the node shadow option does not. Checked on
+      every frame, and put right just after it (not while vis is drawing). */
+  var _nodeShadowPending = false;
+  function followNodeShadow() {
+    if (_nodeShadowPending || _exportTheme || nodeShadow().size === _nodeShadowSize) return;
+    _nodeShadowPending = true;
+    setTimeout(function () {
+      _nodeShadowPending = false;
+      if (_exportTheme || nodeShadow().size === _nodeShadowSize) return;
+      applyNodeShadow();
+      network.redraw();
+    }, 0);
+  }
+
   function plainVisProps(shape) {
     var isCircle = (shape === "circle");
     var base = {
       shape: isCircle ? "circle" : "box",
       _db: false,
-      shadow: { enabled: true, color: "rgba(0,0,0,0.45)", size: 10, x: 0, y: 4 },
+      /*  Only switched on here: its size comes from the global node options
+          (nodeShadow), which follow the pixel ratio (#65). */
+      shadow: { enabled: true },
       widthConstraint: isCircle ? { minimum: CIRCLE_MIN_WIDTH, maximum: 460 }
                                 : { minimum: 1, maximum: 460 },
       margin: isCircle ? 34 : 24,
@@ -3244,9 +3280,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
           cylinder sits with matching depth. Shadow is reset right after so
           it doesn't bleed onto the gradient / lid / outline that follow. */
       ctx.save();
-      ctx.shadowColor = "rgba(0,0,0,0.45)";
-      ctx.shadowBlur = 10;
-      ctx.shadowOffsetY = 4;
+      ctx.shadowColor = NODE_SHADOW_COLOR;
+      ctx.shadowBlur = NODE_SHADOW_BLUR * shadowScale();
+      ctx.shadowOffsetY = NODE_SHADOW_Y * shadowScale();
       ctx.fillStyle = bg;
       ctx.beginPath();
       ctx.rect(left, top + cap, w, (bottom - cap) - (top + cap));
@@ -3511,18 +3547,19 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       node's own outline, so a green node glows green, a red node red, etc.
       (see noteGlowColor). */
   var NOTE_GLOW_ALPHA = 0.8;          /* opacity of the tinted ring + halo */
-  var NOTE_GLOW_BLUR  = 14;           /* device px of halo spread on a 2x screen (see glowBlurScale) */
+  var NOTE_GLOW_BLUR  = 14;           /* device px of halo spread on a 2x screen (see shadowScale) */
   var NOTE_GLOW_RING  = 3;            /* screen px of the crisp ring stroke */
   var NOTE_GLOW_PASSES = 2;           /* stroke repeats to intensify the glow */
   var NOTE_GLOW_OUTSET = 5;           /* px the ring sits OUTSIDE the body */
   var NODE_DEFAULT_BG = "#2d4a63";    /* slate-blue, matches buildOptions default */
 
-  /*  A canvas shadow's blur is in device pixels, untouched by the transform,
-      so the same blur covered twice as many CSS pixels on a 1x screen as on
-      a 2x one: glows were twice as wide on a standard monitor as on Retina
-      (#63). Glow blurs are given for a 2x screen and multiplied by this.
-      An export draws as on a 2x screen (#62), where it is 1. */
-  function glowBlurScale() {
+  /*  A canvas shadow's blur and offset are in device pixels, untouched by
+      the transform, so the same shadow covered twice as many CSS pixels on a
+      1x screen as on a 2x one: glows (#63) and node drop shadows (#65) were
+      twice as large on a standard monitor as on Retina. Shadows are given
+      for a 2x screen and multiplied by this. An export draws as on a 2x
+      screen (#62), where it is 1. */
+  function shadowScale() {
     return (window.devicePixelRatio || 1) / 2;
   }
 
@@ -3581,7 +3618,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     _glowBuildMs = 0;
     _glowDirectMs = 0;
     _glowFrame++;
-    var blur = NOTE_GLOW_BLUR * glowBlurScale() / scale;   /* as paintNoteGlow sets it */
+    var blur = NOTE_GLOW_BLUR * shadowScale() / scale;   /* as paintNoteGlow sets it */
     var lowRes = Math.max(1, Math.min(GLOW_MAX_DOWNSCALE, Math.floor(blur / 2 / GLOW_MIN_SIGMA_PX)));
     _glowBuildCap = lowRes > 1 ? GLOW_BUILDS_FAR : GLOW_BUILDS_PER_FRAME;
     /*  The visible rectangle in canvas units, so a glow that cannot reach
@@ -3610,7 +3647,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
           that is divided by the transform's scale, which includes the view
           scale and the pixel ratio (so it grows as the zoom drops). Capped
           in output pixels so a sprite stays small at extreme zoom-outs. */
-      var m = O + NOTE_GLOW_RING / scale + 2 / ta + Math.min(1.5 * blur, GLOW_REACH_MAX_PX * glowBlurScale()) / ta;
+      var m = O + NOTE_GLOW_RING / scale + 2 / ta + Math.min(1.5 * blur, GLOW_REACH_MAX_PX * shadowScale()) / ta;
       var hx = (g.width || 0) / 2, hy = (g.height || 0) / 2;
       var bbOff = "";
       if (n._db) {
@@ -3969,7 +4006,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     ctx.lineJoin = "round";
     if (part !== "ring") {
       ctx.shadowColor = glow;
-      ctx.shadowBlur = NOTE_GLOW_BLUR * glowBlurScale() / scale;
+      ctx.shadowBlur = NOTE_GLOW_BLUR * shadowScale() / scale;
     }
     var aside = 0;
     if (part === "halo") {
@@ -4064,7 +4101,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       ctx.save();
       ctx.strokeStyle = col;
       ctx.shadowColor = col;
-      ctx.shadowBlur = RING_BLUR * glowBlurScale() / scale;
+      ctx.shadowBlur = RING_BLUR * shadowScale() / scale;
       ctx.lineWidth = RING_WIDTH / scale;
       ctx.lineJoin = "round";
       ctx.beginPath();
@@ -4090,7 +4127,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     ctx.save();
     ctx.strokeStyle = "#ffb020";
     ctx.shadowColor = "#ffb020";
-    ctx.shadowBlur = 14 * glowBlurScale() / scale;
+    ctx.shadowBlur = 14 * shadowScale() / scale;
     ctx.lineWidth = 4 / scale;
     ctx.setLineDash([10 / scale, 6 / scale]);
     ctx.lineJoin = "round";
@@ -4424,6 +4461,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     _exportTheme = theme;
     var ratioWas = null;   /* the property it replaced, put back afterwards */
     try {
+      /*  The node shadow as on a 2x screen, like everything else here. Set
+          before the pixel ratio is: vis-network takes longer to apply
+          options with it changed (a 517 node map in Chromium: 158 ms vs 60). */
+      applyNodeShadow(EXPORT_PIXEL_RATIO / 2);
       try {
         var own = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
         Object.defineProperty(window, "devicePixelRatio", { configurable: true, get: function () { return EXPORT_PIXEL_RATIO; } });
@@ -4452,6 +4493,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
           else delete window.devicePixelRatio;
         } catch (e) {}
       }
+      applyNodeShadow();
       if (recolour) network.setOptions({ edges: { color: { color: EDGE_COLOR, highlight: EDGE_HILITE_COLOR, hover: EDGE_HILITE_COLOR } } });
       network.setSize("100%", "100%");
       network.moveTo({ position: view.position, scale: view.scale, animation: false });
@@ -4605,7 +4647,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         },
         borderWidth: 3,
         borderWidthSelected: 5,
-        shadow: { enabled: true, color: "rgba(0,0,0,0.45)", size: 10, x: 0, y: 4 }
+        shadow: nodeShadow()
       },
       edges: {
         /* Arrows intentionally disabled: semantic direction (from→to) is
@@ -4794,6 +4836,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       network = null;
     }
     network = new vis.Network(container, { nodes: nodes, edges: edges }, buildOptions());
+    _nodeShadowSize = nodeShadow().size;
 
     bindViewInput();
     /*  vis's touch pinch zooms up to 10 and down to 1e-5; hold it to our
@@ -4815,6 +4858,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         Then vis-network draws straight edges + nodes on top of all this. */
     network.on("beforeDrawing", function (ctx) {
       _frameStart = performance.now();
+      followNodeShadow();
       if (_exportTheme) paintExportBackground(ctx); else drawDotGrid(ctx);
       if (!_exportTheme || _exportTheme.aura) drawMasterAura(ctx);
       drawBentEdges(ctx);
