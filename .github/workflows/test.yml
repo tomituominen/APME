@@ -29,10 +29,8 @@ jobs:
           # Playwright's Linux WebKit draws the canvas in software, about 30x
           # slower than the other engines, so timing-sensitive tests fail
           # there. macOS WebKit is the engine Safari users actually get.
-          # Intel, not macos-latest (arm64): GitHub was often short of arm64
-          # runners and gave up on the job after 15 minutes (#66).
           - browser: webkit
-            os: macos-15-intel
+            os: macos-latest
     defaults:
       run:
         working-directory: tests
