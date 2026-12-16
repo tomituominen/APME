@@ -333,6 +333,30 @@ test.describe("note glow cache on a map with many different node sizes", () => {
     expect(r.afterZoom.clips, JSON.stringify(r)).toBe(0);
   });
 
+  /*  Wheel notches come about 100 to 250 ms apart. Warming the cache for a
+      zoom the next notch throws away doubled the cost of every notch (#58),
+      so with nothing selected each notch should draw one frame, and the
+      warm-up wait until the wheel stops. */
+  test("zooming notch by notch with nothing selected draws one frame per notch", async ({ app }) => {
+    await loadMermaid(app, genVaried(150));
+    const r = await app.evaluate(async () => {
+      const A = window.__apme, net = A.network;
+      net.unselectAll();
+      net.fit({ animation: false });
+      await new Promise((d) => setTimeout(d, 1500));
+      const el = document.querySelector("#network canvas"), b = el.getBoundingClientRect();
+      let frames = 0;
+      net.on("afterDrawing", () => frames++);
+      const N = 8;
+      for (let i = 0; i < N; i++) {
+        el.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true, deltaY: i < N / 2 ? -40 : 40, clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 }));
+        await new Promise((d) => setTimeout(d, 200));
+      }
+      return { notches: N, frames };
+    });
+    expect(r.frames, JSON.stringify(r)).toBeLessThanOrEqual(r.notches + 1);   /* 1b09386: 12 to 15 */
+  });
+
   test("glows of nodes outside the view are neither painted nor built", async ({ app }) => {
     await loadMermaid(app, genVaried(150));
     await app.evaluate(SPY);

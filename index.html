@@ -3677,7 +3677,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       _glowFollowTimer = null;
       _glowFollowN++;
       try { network.redraw(); } catch (e) {}
-    }, building ? 30 : 100);
+    }, building ? 30 : GLOW_FOLLOWUP_IDLE_MS);
   }
 
   /*  The low-resolution layer the far-out halos are summed into: a cleared
@@ -3808,6 +3808,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       time a frame has spent building instead. */
   var GLOW_BUILDS_FAR = 600;
   var GLOW_BUILD_MS = 40;             /* least time a frame may spend building (see glowSprite) */
+  /*  Quiet time after a zoom before a cold cache is built: wheel notches come
+      about 100 to 250 ms apart, and building for a scale the next notch
+      discards doubled the cost of each notch. */
+  var GLOW_FOLLOWUP_IDLE_MS = 350;
   var GLOW_FOLLOWUPS = 100;           /* most redraws per scale to finish a cold cache with nothing driving frames */
 
   /*  `part` is "" (ring and halo, the default), "ring" (the crisp ring only)
