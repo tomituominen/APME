@@ -3652,26 +3652,29 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       ctx.restore();
     }
     for (var ri = 0; ri < rings.length; ri += 3) blitGlowSprite(ctx, tf, rings[ri], rings[ri + 1], rings[ri + 2]);
-    if (_glowDeferred) scheduleGlowFollowUp();
+    /*  Follow up while sprites are still missing and the last frame either
+        had a new scale or built some (a frame that could build nothing,
+        e.g. the memory budget is full, would only repeat itself). */
+    if (_glowDeferred && (!settled || _glowBuilds > 0)) scheduleGlowFollowUp(settled);
   }
 
   /*  Glows left without sprites (scale just changed, or the per-frame build
       limit) are painted directly, which costs several times a build. With
       something selected the breathing ring keeps redrawing, but with nothing
       selected no frame would ever come, leaving the cache cold until the next
-      interaction. So redraw once after things go quiet (debounced, so a zoom
-      in progress does not build sprites for every step), a few times at most
-      per scale. */
+      interaction. So redraw after things go quiet (debounced, so a zoom in
+      progress does not build sprites for every step), then keep going while
+      each redraw still builds some, within a bound per scale. */
   var _glowFollowTimer = null;
   var _glowFollowN = 0;
-  function scheduleGlowFollowUp() {
+  function scheduleGlowFollowUp(building) {
     if (_glowFollowTimer != null) clearTimeout(_glowFollowTimer);
     if (_glowFollowN >= GLOW_FOLLOWUPS) { _glowFollowTimer = null; return; }
     _glowFollowTimer = setTimeout(function () {
       _glowFollowTimer = null;
       _glowFollowN++;
       try { network.redraw(); } catch (e) {}
-    }, 100);
+    }, building ? 30 : 100);
   }
 
   /*  The low-resolution layer the far-out halos are summed into: a cleared
@@ -3795,7 +3798,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       time a frame has spent building instead. */
   var GLOW_BUILDS_FAR = 600;
   var GLOW_BUILD_MS = 40;             /* but stop building once a frame has spent this long on it */
-  var GLOW_FOLLOWUPS = 6;             /* redraws per scale to finish a cold cache with nothing driving frames */
+  var GLOW_FOLLOWUPS = 100;           /* most redraws per scale to finish a cold cache with nothing driving frames */
 
   /*  `part` is "" (ring and halo, the default), "ring" (the crisp ring only)
       or "halo" (the blur only: the shadow is the stroke's shadow moved
