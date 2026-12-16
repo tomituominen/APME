@@ -239,7 +239,6 @@ test.describe("note glow cache on a map with many different node sizes", () => {
   });
 
   test("a map zoomed far out still repaints no glow from scratch (#58)", async ({ app }) => {
-    test.setTimeout(60000);
     await loadMermaid(app, genVaried(150));
     await app.evaluate(SPY);
     const r = await app.evaluate(() => {
@@ -258,7 +257,7 @@ test.describe("note glow cache on a map with many different node sizes", () => {
         window.__glowClips = 0;
         A.visRedrawNow();
         warm++;
-      } while (window.__glowClips > 0 && performance.now() - t0 < 20000);
+      } while (window.__glowClips > 0 && performance.now() - t0 < 8000);
       window.__glowClips = 0;
       for (let k = 0; k < 10; k++) A.visRedrawNow();
       return { clips: window.__glowClips, scale: A.network.getScale(), warm };
@@ -297,7 +296,7 @@ test.describe("note glow cache on a map with many different node sizes", () => {
       nothing selected no frame ran at all to warm the cache (#58). No
       pre-warming here. */
   test("a cold glow cache warms by itself after a load and a zoom, with nothing selected", async ({ app }) => {
-    test.setTimeout(90000);
+    test.setTimeout(45000);
     await loadMermaid(app, genVaried(400));
     await app.evaluate(SPY);
     const r = await app.evaluate(async () => {
@@ -311,7 +310,7 @@ test.describe("note glow cache on a map with many different node sizes", () => {
       const settle = async () => {
         const t0 = performance.now();
         let last = t0, seen = st.frames;
-        while (performance.now() - t0 < 25000 && performance.now() - last < 600) {
+        while (performance.now() - t0 < 10000 && performance.now() - last < 600) {
           await new Promise((d) => setTimeout(d, 20));
           if (st.frames !== seen) { seen = st.frames; last = performance.now(); }
         }

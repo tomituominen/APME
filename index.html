@@ -3563,7 +3563,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     _glowLastScale = scaleKey;
     _glowBuilds = 0;
     _glowDeferred = false;
-    _glowBuildT0 = performance.now();
+    _glowBuildMs = 0;
+    _glowDirectMs = 0;
     _glowFrame++;
     var lowRes = Math.max(1, Math.min(GLOW_MAX_DOWNSCALE, Math.floor(NOTE_GLOW_BLUR / scale / 2 / GLOW_MIN_SIGMA_PX)));
     _glowBuildCap = lowRes > 1 ? GLOW_BUILDS_FAR : GLOW_BUILDS_PER_FRAME;
@@ -3643,7 +3644,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
           }
         }
       }
+      var td = performance.now();
       paintNoteGlow(ctx, n, g, hx, hy, glow, scale);
+      _glowDirectMs += performance.now() - td;
     });
     if (layerCtx) {
       ctx.save();
@@ -3702,13 +3705,18 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       sp._frame = _glowFrame;
       return sp;
     }
-    if (!settled || _glowBuilds >= _glowBuildCap || (_glowBuilds > 0 && performance.now() - _glowBuildT0 > GLOW_BUILD_MS)) {
+    /*  Building may take as long as the frame has spent painting glows
+        directly (at least GLOW_BUILD_MS): no frame then costs much more than
+        twice the direct fallback, and on a slow canvas the cold set still
+        about halves every frame. */
+    if (!settled || _glowBuilds >= _glowBuildCap || (_glowBuilds > 0 && _glowBuildMs > Math.max(GLOW_BUILD_MS, _glowDirectMs))) {
       _glowDeferred = true;
       return null;
     }
     var s = devScale / res;                       /* sprite pixels per canvas unit */
     var pw = 2 * Math.ceil(hx * s), ph = 2 * Math.ceil(hy * s);   /* even: the node centre is on a pixel edge */
     if (!(pw > 0 && ph > 0 && pw <= 4096 && ph <= 4096 && pw * ph * 4 <= GLOW_SPRITE_BYTES / 4 && glowRoom(pw * ph * 4))) return null;
+    var tb = performance.now();
     var cv = document.createElement("canvas");
     cv.width = pw; cv.height = ph;
     var sctx = cv.getContext("2d");
@@ -3735,6 +3743,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       paintNoteGlow(sctx, n, g, ehx, ehy, glow, scale, part);
     }
     _glowBuilds++;
+    _glowBuildMs += performance.now() - tb;
     cv._frame = _glowFrame;
     cv._k = res; cv._px = pw / 2; cv._py = ph / 2;
     _glowSprites.set(key, cv);
@@ -3768,7 +3777,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   var _glowLastScale = "";
   var _glowBuilds = 0;                /* sprites built this frame */
   var _glowBuildCap = 24;             /* sprite builds allowed this frame (see GLOW_BUILDS_*) */
-  var _glowBuildT0 = 0;               /* when this frame's glow pass started */
+  var _glowBuildMs = 0;               /* time this frame has spent building sprites */
+  var _glowDirectMs = 0;              /* and painting glows directly */
   var _glowDeferred = false;          /* a glow went without sprites this frame only because of the limits above */
   var _glowFrame = 0;                 /* counts drawNoteGlows calls; sprites remember the last one that used them */
 
@@ -3797,7 +3807,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       (hundreds of nodes took tens of frames to warm). There the limit is the
       time a frame has spent building instead. */
   var GLOW_BUILDS_FAR = 600;
-  var GLOW_BUILD_MS = 40;             /* but stop building once a frame has spent this long on it */
+  var GLOW_BUILD_MS = 40;             /* least time a frame may spend building (see glowSprite) */
   var GLOW_FOLLOWUPS = 100;           /* most redraws per scale to finish a cold cache with nothing driving frames */
 
   /*  `part` is "" (ring and halo, the default), "ring" (the crisp ring only)
