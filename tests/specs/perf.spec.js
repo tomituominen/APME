@@ -239,6 +239,7 @@ test.describe("note glow cache on a map with many different node sizes", () => {
   });
 
   test("a map zoomed far out still repaints no glow from scratch (#58)", async ({ app }) => {
+    test.setTimeout(60000);
     await loadMermaid(app, genVaried(150));
     await app.evaluate(SPY);
     const r = await app.evaluate(() => {
@@ -249,14 +250,23 @@ test.describe("note glow cache on a map with many different node sizes", () => {
           painted directly on every frame (a fitted 400 node map did that). */
       A.network.moveTo({ scale: 0.1, animation: false });
       A.network.selectNodes([A.nodes.getIds()[3]]);
-      for (let k = 0; k < 15; k++) A.visRedrawNow();   /* let the cache warm up */
+      /*  Let the cache warm up: building is limited per frame by time, so
+          a slow (software) canvas takes more frames. */
+      const t0 = performance.now();
+      let warm = 0;
+      do {
+        window.__glowClips = 0;
+        A.visRedrawNow();
+        warm++;
+      } while (window.__glowClips > 0 && performance.now() - t0 < 20000);
       window.__glowClips = 0;
       for (let k = 0; k < 10; k++) A.visRedrawNow();
-      return { clips: window.__glowClips, scale: A.network.getScale() };
+      return { clips: window.__glowClips, scale: A.network.getScale(), warm };
     });
     expect(r.scale).toBeCloseTo(0.1, 2);
-    /*  Before: dozens of clips per frame (68 to 77 at 150 nodes). */
-    expect(r.clips).toBeLessThan(10);
+    /*  Before: dozens of clips per frame (68 to 77 at 150 nodes), however
+        long it warmed. */
+    expect(r.clips, JSON.stringify(r)).toBeLessThan(10);
   });
 
   test("zooming paints directly instead of building sprites for every frame", async ({ app }) => {
@@ -287,6 +297,7 @@ test.describe("note glow cache on a map with many different node sizes", () => {
       nothing selected no frame ran at all to warm the cache (#58). No
       pre-warming here. */
   test("a cold glow cache warms by itself after a load and a zoom, with nothing selected", async ({ app }) => {
+    test.setTimeout(90000);
     await loadMermaid(app, genVaried(400));
     await app.evaluate(SPY);
     const r = await app.evaluate(async () => {
@@ -300,7 +311,7 @@ test.describe("note glow cache on a map with many different node sizes", () => {
       const settle = async () => {
         const t0 = performance.now();
         let last = t0, seen = st.frames;
-        while (performance.now() - t0 < 15000 && performance.now() - last < 600) {
+        while (performance.now() - t0 < 25000 && performance.now() - last < 600) {
           await new Promise((d) => setTimeout(d, 20));
           if (st.frames !== seen) { seen = st.frames; last = performance.now(); }
         }
