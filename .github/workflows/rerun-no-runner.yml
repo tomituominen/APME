@@ -1,0 +1,46 @@
+name: Rerun jobs that got no runner
+
+# GitHub is sometimes short of macOS runners and gives up on the WebKit job
+# before any step runs ("The job was not acquired by Runner of type hosted
+# even after multiple attempts"), which fails the whole Tests run (#66).
+# When that is the only reason a Tests run failed, rerun its failed jobs,
+# at most twice. A run with a real test failure, or one cancelled by a
+# newer push, is left alone.
+
+on:
+  workflow_run:
+    workflows: [Tests]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  rerun:
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Rerun if every failed job got no runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -eu
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id')
+          if [ -z "$jobs" ]; then echo "No failed jobs."; exit 0; fi
+          for job in $jobs; do
+            if ! gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message' \
+                | grep -q "was not acquired by Runner"; then
+              echo "Job $job failed for another reason; not rerunning."
+              exit 0
+            fi
+          done
+          echo "Every failed job got no runner; rerunning (attempt $ATTEMPT)."
+          gh run rerun "$RUN" --failed --repo "$REPO"
