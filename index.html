@@ -3663,7 +3663,13 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
               if (cell) paintHaloScratchInto(_haloAtlas.getContext("2d"), cell.x, cell.y, n, g, glow, scale, devScale, hw, hh, lowRes);
             }
             if (cell) atlasBlits.push(cell, lx - hw / 2, ly - hh / 2);
-            else paintHaloScratchInto(layerCtx, lx - hw / 2, ly - hh / 2, n, g, glow, scale, devScale, hw, hh, lowRes);
+            else {
+              layerCtx.save();
+              layerCtx.imageSmoothingEnabled = true;
+              layerCtx.imageSmoothingQuality = "high";
+              paintHaloScratchInto(layerCtx, lx - hw / 2, ly - hh / 2, n, g, glow, scale, devScale, hw, hh, lowRes);
+              layerCtx.restore();
+            }
             _glowDirectMs += performance.now() - th;
             rings.push(glowSprite(key + "|r", n, g, bodyHx + rm, bodyHy + rm, glow, scale, devScale, 1, "ring", settled), cx, cy, ringArgs);
             return;
@@ -3729,8 +3735,12 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     }
     var lctx = _glowLayer.getContext("2d");
     lctx.clearRect(0, 0, w, h);
-    lctx.imageSmoothingEnabled = true;
-    lctx.imageSmoothingQuality = "high";   /* for halos shrunk straight into it */
+    /*  Added, not laid over: the halos' tails are one or two 8-bit steps, and
+        a software canvas (Chromium without a GPU) rounds a faint pixel laid
+        over another down, so overlapping tails stayed at one step and a
+        dense map lost most of its glow (#59). The halos are faint, so adding
+        them looks the same as laying them over where it works. */
+    lctx.globalCompositeOperation = "lighter";
     return lctx;
   }
 
