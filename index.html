@@ -3581,7 +3581,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       vl = -tf.e / tf.a; vr = (cvs.width - tf.e) / tf.a;
       vt = -tf.f / tf.d; vb = (cvs.height - tf.f) / tf.d;
     }
-    var layerCtx = null, rings = [];
+    var layerCtx = null, rings = [], atlasBlits = [];
     nodes.forEach(function (n) {
       if (!n || typeof n._note !== "string" || n._note.length === 0) return;
       var g = visNodeGeometry(n.id);
@@ -3637,11 +3637,35 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
               they and the rings are painted in does not show). */
           var halo = glowSprite(key + "|h", n, g, hx, hy, glow, scale, devScale, lowRes, "halo", settled);
           var rm = O + NOTE_GLOW_RING / scale + 2 / ta;
-          var ring = halo && glowSprite(key + "|r", n, g, bodyHx + rm, bodyHy + rm, glow, scale, devScale, 1, "ring", settled);
-          if (halo && ring) {
+          var lx = Math.round((tf.a * cx + tf.e) / lowRes), ly = Math.round((tf.d * cy + tf.f) / lowRes);
+          var ringArgs = [n, g, bodyHx + rm, bodyHy + rm, glow];
+          if (halo) {
             if (!layerCtx) layerCtx = glowLayer(cvs, lowRes);
-            layerCtx.drawImage(halo, Math.round((tf.a * cx + tf.e) / lowRes) - halo._px, Math.round((tf.d * cy + tf.f) / lowRes) - halo._py);
-            rings.push(ring, cx, cy);
+            layerCtx.drawImage(halo, lx - halo._px, ly - halo._py);
+            rings.push(glowSprite(key + "|r", n, g, bodyHx + rm, bodyHy + rm, glow, scale, devScale, 1, "ring", settled), cx, cy, ringArgs);
+            return;
+          }
+          /*  No halo sprite yet. Far out a halo's tail is under one 8-bit step
+              per pixel, and where many overlap a browser that does not add up
+              such faint shadow pixels (Chromium) showed a dense map's glow
+              much dimmer painted directly than from the cache, so the glow
+              brightened once the cache was warm (#59). Blitted pixels do add
+              up, so there the halo is shrunk into the layer like a sprite:
+              into a per-frame atlas shared by same-looking nodes, as most of
+              the cost is the blur. */
+          var hw = 2 * Math.ceil(hx * devScale / lowRes), hh = 2 * Math.ceil(hy * devScale / lowRes);
+          if (!glowShadowsAddUp() && glowSpriteFits(hw, hh)) {
+            var th = performance.now();
+            if (!layerCtx) layerCtx = glowLayer(cvs, lowRes);
+            var cell = haloAtlasCell(key);
+            if (cell === null) {
+              cell = haloAtlasAdd(key, hw, hh);
+              if (cell) paintHaloScratchInto(_haloAtlas.getContext("2d"), cell.x, cell.y, n, g, glow, scale, devScale, hw, hh, lowRes);
+            }
+            if (cell) atlasBlits.push(cell, lx - hw / 2, ly - hh / 2);
+            else paintHaloScratchInto(layerCtx, lx - hw / 2, ly - hh / 2, n, g, glow, scale, devScale, hw, hh, lowRes);
+            _glowDirectMs += performance.now() - th;
+            rings.push(glowSprite(key + "|r", n, g, bodyHx + rm, bodyHy + rm, glow, scale, devScale, 1, "ring", settled), cx, cy, ringArgs);
             return;
           }
         }
@@ -3650,13 +3674,25 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       paintNoteGlow(ctx, n, g, hx, hy, glow, scale);
       _glowDirectMs += performance.now() - td;
     });
+    /*  The atlas is blitted from only once it is complete: interleaving
+        drawing into it with blitting from it can make the browser copy it
+        between the GPU and memory for every blit. */
+    for (var ai = 0; ai < atlasBlits.length; ai += 3) {
+      var c0 = atlasBlits[ai];
+      layerCtx.drawImage(_haloAtlas, c0.x, c0.y, c0.w, c0.h, atlasBlits[ai + 1], atlasBlits[ai + 2], c0.w, c0.h);
+    }
     if (layerCtx) {
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(_glowLayer, 0, 0, _glowLayer.width * lowRes, _glowLayer.height * lowRes);
       ctx.restore();
     }
-    for (var ri = 0; ri < rings.length; ri += 3) blitGlowSprite(ctx, tf, rings[ri], rings[ri + 1], rings[ri + 2]);
+    for (var ri = 0; ri < rings.length; ri += 4) {
+      if (rings[ri]) { blitGlowSprite(ctx, tf, rings[ri], rings[ri + 1], rings[ri + 2]); continue; }
+      var tr = performance.now(), ra = rings[ri + 3];   /* no ring sprite yet: the ring alone is cheap to paint */
+      paintNoteGlow(ctx, ra[0], ra[1], ra[2], ra[3], ra[4], scale, "ring");
+      _glowDirectMs += performance.now() - tr;
+    }
     /*  Follow up while sprites are still missing and the last frame either
         had a new scale or built some (a frame that could build nothing,
         e.g. the memory budget is full, would only repeat itself). */
@@ -3693,6 +3729,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     }
     var lctx = _glowLayer.getContext("2d");
     lctx.clearRect(0, 0, w, h);
+    lctx.imageSmoothingEnabled = true;
+    lctx.imageSmoothingQuality = "high";   /* for halos shrunk straight into it */
     return lctx;
   }
 
@@ -3717,7 +3755,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     }
     var s = devScale / res;                       /* sprite pixels per canvas unit */
     var pw = 2 * Math.ceil(hx * s), ph = 2 * Math.ceil(hy * s);   /* even: the node centre is on a pixel edge */
-    if (!(pw > 0 && ph > 0 && pw <= 4096 && ph <= 4096 && pw * ph * 4 <= GLOW_SPRITE_BYTES / 4 && glowRoom(pw * ph * 4))) return null;
+    if (!(glowSpriteFits(pw, ph) && glowRoom(pw * ph * 4))) return null;
     var tb = performance.now();
     var cv = document.createElement("canvas");
     cv.width = pw; cv.height = ph;
@@ -3729,16 +3767,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
           shrunk: blurring the tiny low-resolution stroke directly loses most
           of the faint tail to the browser's 8-bit blur mask (the halo came
           out about a third dimmer and shorter, #58). */
-      var big = glowScratch(pw * res, ph * res);
-      var bctx = big.getContext("2d");
-      bctx.setTransform(1, 0, 0, 1, 0, 0);
-      bctx.clearRect(0, 0, big.width, big.height);
-      bctx.scale(devScale, devScale);
-      bctx.translate(ehx - g.x, ehy - g.y);
-      paintNoteGlow(bctx, n, g, ehx, ehy, glow, scale, part);
       sctx.imageSmoothingEnabled = true;
       sctx.imageSmoothingQuality = "high";
-      sctx.drawImage(big, 0, 0, pw * res, ph * res, 0, 0, pw, ph);
+      paintHaloScratchInto(sctx, 0, 0, n, g, glow, scale, devScale, pw, ph, res, part);
     } else {
       sctx.scale(s, s);
       sctx.translate(ehx - g.x, ehy - g.y);
@@ -3753,14 +3784,98 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     return cv;
   }
 
+  function glowSpriteFits(pw, ph) {
+    return pw > 0 && ph > 0 && pw <= 4096 && ph <= 4096 && pw * ph * 4 <= GLOW_SPRITE_BYTES / 4;
+  }
+
+  /*  Paint the glow `part` (default the halo) of a pw x ph sprite at 1/res
+      resolution: at full resolution into the scratch canvas, then shrunk
+      into `dctx` at (dx, dy). */
+  function paintHaloScratchInto(dctx, dx, dy, n, g, glow, scale, devScale, pw, ph, res, part) {
+    var ehx = pw * res / (2 * devScale), ehy = ph * res / (2 * devScale);
+    var big = glowScratch(pw * res, ph * res);
+    var bctx = big.getContext("2d");
+    bctx.setTransform(1, 0, 0, 1, 0, 0);
+    bctx.clearRect(0, 0, big.width, big.height);
+    bctx.scale(devScale, devScale);
+    bctx.translate(ehx - g.x, ehy - g.y);
+    paintNoteGlow(bctx, n, g, ehx, ehy, glow, scale, part || "halo");
+    dctx.drawImage(big, 0, 0, pw * res, ph * res, dx, dy, pw, ph);
+  }
+
+  /*  The per-frame atlas of halos with no sprite yet (see drawNoteGlows):
+      one canvas, kept, filled row by row, emptied each frame. */
+  var _haloAtlas = null, _haloAtlasFrame = -1, _haloAtlasCells = null;
+  var _haloAtlasX = 0, _haloAtlasY = 0, _haloAtlasRowH = 0;
+  var HALO_ATLAS_SIZE = 1024;
+  function haloAtlasCell(key) {
+    if (_haloAtlasFrame !== _glowFrame) {
+      _haloAtlasFrame = _glowFrame;
+      _haloAtlasCells = new Map();
+      _haloAtlasX = _haloAtlasY = _haloAtlasRowH = 0;
+    }
+    return _haloAtlasCells.get(key) || null;
+  }
+  function haloAtlasAdd(key, w, h) {
+    if (w + 1 > HALO_ATLAS_SIZE) return null;
+    if (_haloAtlasX + w + 1 > HALO_ATLAS_SIZE) { _haloAtlasX = 0; _haloAtlasY += _haloAtlasRowH; _haloAtlasRowH = 0; }
+    if (_haloAtlasY + h + 1 > HALO_ATLAS_SIZE) return null;
+    if (!_haloAtlas) {
+      _haloAtlas = document.createElement("canvas");
+      _haloAtlas.width = _haloAtlas.height = HALO_ATLAS_SIZE;
+    }
+    var actx = _haloAtlas.getContext("2d");
+    actx.imageSmoothingEnabled = true;
+    actx.imageSmoothingQuality = "high";
+    actx.clearRect(_haloAtlasX, _haloAtlasY, w + 1, h + 1);
+    var c = { x: _haloAtlasX, y: _haloAtlasY, w: w, h: h };
+    _haloAtlasX += w + 1;
+    _haloAtlasRowH = Math.max(_haloAtlasRowH, h + 1);
+    _haloAtlasCells.set(key, c);
+    return c;
+  }
+
+  /*  Whether faint shadow pixels add up where shadows overlap, measured once:
+      30 copies of a shadow whose tail is one or two 8-bit steps. Chromium
+      keeps such a pixel at the value of one copy (#59). */
+  var _glowShadowsAddUp = null;
+  function glowShadowsAddUp() {
+    if (_glowShadowsAddUp !== null) return _glowShadowsAddUp;
+    _glowShadowsAddUp = true;
+    try {
+      var tail = function (copies) {
+        var c = document.createElement("canvas");
+        c.width = 400; c.height = 1;
+        var x = c.getContext("2d");
+        x.shadowColor = "rgba(255,255,255,0.8)";
+        x.shadowBlur = 140;
+        x.shadowOffsetX = 1000;
+        for (var i = 0; i < copies; i++) x.fillRect(-1000, -20, 20, 41);
+        return x.getImageData(0, 0, 400, 1).data;
+      };
+      var one = tail(1), many = tail(30), faint = 0, added = 0;
+      for (var p = 3; p < one.length; p += 4) {
+        if (one[p] < 1 || one[p] > 2) continue;
+        faint++;
+        if (many[p] >= 3 * one[p]) added++;
+      }
+      if (faint > 0) _glowShadowsAddUp = added * 2 > faint;
+    } catch (e) {}
+    return _glowShadowsAddUp;
+  }
+
   /*  The full-resolution canvas low-resolution halos are painted in before
       they are shrunk; one, reused, grown when a bigger halo needs it. */
   var _glowScratch = null;
   function glowScratch(w, h) {
     if (!_glowScratch || _glowScratch.width < w || _glowScratch.height < h) {
+      /*  Grown in steps of 256 pixels: zooming out widens every halo a
+          little each frame, which would otherwise mean a new canvas each time. */
+      var grow = function (need, had) { return Math.max(had, Math.ceil(need / 256) * 256); };
+      var ow = _glowScratch ? _glowScratch.width : 0, oh = _glowScratch ? _glowScratch.height : 0;
       _glowScratch = document.createElement("canvas");
-      _glowScratch.width = Math.max(w, _glowScratch ? _glowScratch.width : 0);
-      _glowScratch.height = Math.max(h, _glowScratch ? _glowScratch.height : 0);
+      _glowScratch.width = grow(w, ow);
+      _glowScratch.height = grow(h, oh);
     }
     return _glowScratch;
   }

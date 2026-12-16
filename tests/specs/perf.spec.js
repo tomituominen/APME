@@ -240,6 +240,42 @@ function genVaried(N) {
 }
 
 test.describe("note glow cache on a map with many different node sizes", () => {
+  /*  Far out each halo's tail is under one 8-bit step per pixel. Chromium
+      does not add up such faint shadow pixels where glows overlap, so a dense
+      map painted directly (the first frame after a zoom) had far less glow
+      than the same view from the cache, which brightened a moment later
+      (#59): cf63d21 gave 0.22 of the cached light at scale 0.1 and 0.67 at
+      0.15 in Chromium on macOS. Light is the alpha above the same view
+      without notes. */
+  for (const scale of [0.1, 0.15]) {
+    test(`a dense map far out glows as much before the cache is warm as after, at scale ${scale} (#59)`, async ({ app }) => {
+      await loadMermaid(app, genVaried(60));
+      await app.waitForTimeout(300);
+      const r = await app.evaluate(async (s) => {
+        const A = window.__apme, net = A.network;
+        net.unselectAll();
+        const ids = A.nodes.getIds(), p = net.getPositions(ids);
+        const xs = ids.map((i) => p[i].x), ys = ids.map((i) => p[i].y);
+        const cv = document.querySelector("#network canvas");
+        const grab = () => cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
+        net.moveTo({ scale: s, position: { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }, animation: false });
+        A.visRedrawNow();
+        const direct = grab();
+        for (let i = 0; i < 8; i++) { A.visRedrawNow(); await new Promise((d) => setTimeout(d, 30)); }
+        const cached = grab();
+        A.nodes.update(ids.map((id) => ({ id, _note: "" })));
+        A.visRedrawNow();
+        const bare = grab();
+        const light = (x) => { let t = 0; for (let i = 3; i < x.length; i += 4) t += Math.max(0, x[i] - bare[i]); return t; };
+        return { direct: light(direct), cached: light(cached) };
+      }, scale);
+      expect(r.cached, "the glow shows").toBeGreaterThan(10000);
+      const ratio = r.direct / r.cached;
+      expect(ratio, `glow light ${r.direct} painted directly against ${r.cached} from the cache`).toBeGreaterThan(0.8);
+      expect(ratio, `glow light ${r.direct} painted directly against ${r.cached} from the cache`).toBeLessThan(1.25);
+    });
+  }
+
   test("a settled map repaints no glow from scratch, even with 150 distinct sizes", async ({ app }) => {
     await loadMermaid(app, genVaried(150));
     await app.evaluate(SPY);
