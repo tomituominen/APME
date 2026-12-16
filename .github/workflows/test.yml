@@ -17,20 +17,25 @@ jobs:
   playwright:
     name: playwright (${{ matrix.browser }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - browser: chromium
             os: ubuntu-latest
+            timeout: 15
           - browser: firefox
             os: ubuntu-latest
+            timeout: 15
           # Playwright's Linux WebKit draws the canvas in software, about 30x
           # slower than the other engines, so timing-sensitive tests fail
           # there. macOS WebKit is the engine Safari users actually get.
+          # The time spent waiting for a macOS runner counts towards the
+          # limit, and 15 minutes was sometimes not enough to get one (#66).
           - browser: webkit
             os: macos-latest
+            timeout: 30
     defaults:
       run:
         working-directory: tests
