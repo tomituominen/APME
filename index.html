@@ -2126,16 +2126,18 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     return "box";
   }
 
+  /*  The DataSet update that gives node `n` the fill `hex`. */
+  function nodeColorUpdate(n, hex) {
+    /*  Cylinder fill is drawn by us from `_bg`; the underlying box stays
+        transparent. Only update the stored colour. */
+    if (n._db) return { id: n.id, _bg: hex };
+    return { id: n.id, color: colorObjectFromHex(hex), _bg: hex };
+  }
+
   function setNodeColor(nodeId, hex) {
     var n = nodes.get(nodeId);
     if (!n) return;
-    if (n._db) {
-      /*  Cylinder fill is drawn by us from `_bg`; the underlying box stays
-          transparent. Only update the stored colour. */
-      nodes.update({ id: nodeId, _bg: hex });
-    } else {
-      nodes.update({ id: nodeId, color: colorObjectFromHex(hex), _bg: hex });
-    }
+    nodes.update(nodeColorUpdate(n, hex));
     /* If the inline editor is open on this node, restyle it to match. */
     if (inlineEditor && inlineEditorTarget && inlineEditorTarget.type === "node"
         && inlineEditorTarget.id === nodeId && inlineEditor.style.display !== "none") {
@@ -5633,11 +5635,17 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
     /*  Apply node fill colours from `style X fill:#hex` to every node,
         master included; the master is no longer colour-locked. */
+    /*  One batched update: a separate nodes.update per style line made
+        vis.js process and redraw-schedule each one, about 1.7 s for a
+        500 node map (#60). */
+    var colorUpdates = [];
     Object.keys(parsed.styles).forEach(function (id) {
-      if (!nodes.get(id)) return;
+      var n = nodes.get(id);
+      if (!n) return;
       var hex = normaliseHex(parsed.styles[id].fill);
-      if (hex) setNodeColor(id, hex);
+      if (hex) colorUpdates.push(nodeColorUpdate(n, hex));
     });
+    if (colorUpdates.length > 0) nodes.update(colorUpdates);
 
     /*  Apply dotted line style. Match parsed edges to DataSet edges
         positionally (same from/to bucket, same index) so parallel

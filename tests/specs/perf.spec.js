@@ -37,8 +37,27 @@ function genMd(N, o) {
   for (i = 0; i < N; i++) {
     out.push("  n" + i + (i % 3 === 0 ? '["' + lab(i) + '"]' : '(("' + lab(i) + '"))'));
   }
+  if (o.styles) for (i = 0; i < N; i++) lines.push("  style n" + i + " fill:" + ["#c86c17", "#008038", "#156dbc", "#6a737d"][i % 4] + ",stroke:#cccccc,color:#ecf0f6");
   return "# Map\n\n```mermaid\n" + out.concat(lines).join("\n") + "\n```\n";
 }
+
+test("#60 loading a map with a style line per node colours the nodes in one batch", async ({ app }) => {
+  const md = genMd(300, { styles: true });
+  const r = await app.evaluate((text) => {
+    const A = window.__apme;
+    const orig = A.nodes.update;
+    let updates = 0;
+    A.nodes.update = function () { updates++; return orig.apply(this, arguments); };
+    A.loadMermaid(text, "x.md");
+    A.nodes.update = orig;
+    const bg = (id) => A.nodes.get(id)._bg;
+    return { updates, n1: bg("n1"), n2: bg("n2"), n299: bg("n299") };
+  }, md);
+  expect([r.n1, r.n2, r.n299]).toEqual(["#008038", "#156dbc", "#6a737d"]);
+  /*  Before: one nodes.update per style line, about 1.7 s in Chromium and
+      most of a 30 s load in WebKit for a 500 node map at 2x. */
+  expect(r.updates).toBeLessThanOrEqual(5);
+});
 
 test("#53 loading a map with many notes updates the nodes in one batch", async ({ app }) => {
   const md = genMd(300, { notes: true });
