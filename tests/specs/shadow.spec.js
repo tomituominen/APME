@@ -60,8 +60,9 @@ async function shadows(browser, ratio, switchTo) {
       const vp = page.viewportSize();
       await cdp.send("Emulation.setDeviceMetricsOverride", { width: vp.width, height: vp.height, deviceScaleFactor: switchTo, mobile: false });
       await page.waitForFunction((r) => window.devicePixelRatio === r, switchTo);
-      /*  A browser redraws when the window moves to another screen; the
-          first frame notices the new ratio and sets the shadow after it. */
+      /*  The change itself draws nothing here (an emulated change fires no
+          resize). The canvas takes the new ratio on the next frame, and
+          that frame notices it and sets the shadow just after. */
       await page.evaluate(() => window.__apme.visRedrawNow());
       await page.waitForTimeout(200);
       ratioNow = switchTo;
