@@ -3,7 +3,7 @@
 // in canvas units grows as the zoom drops. The area the glow is clipped to
 // (and culled by) has to grow with it, or a fitted large map shows the halo
 // cut off in a straight edge.
-const { test, expect, loadMermaid } = require("../helpers/app");
+const { test, expect, loadMermaid, newTab } = require("../helpers/app");
 
 test.use({ deviceScaleFactor: 1 });
 
@@ -119,5 +119,58 @@ for (const scale of [0.3, 0.15]) {
     const ratio = r.cached / r.direct;
     expect(ratio, `cached glow light ${r.cached} against ${r.direct} painted directly`).toBeGreaterThan(0.75);
     expect(ratio, `cached glow light ${r.cached} against ${r.direct} painted directly`).toBeLessThan(1.2);
+  });
+}
+
+/*  A canvas shadow's blur is in device pixels, so the same blur spread a
+    glow over twice as many CSS pixels on a 1x screen as on a 2x one (#63).
+    The same view at pixel ratios 1 and 2: how far, in CSS pixels, the
+    halo's light lies past the crisp ring, on a row through the node, with
+    the same view without the note subtracted (the canvas also draws a dot
+    grid). Before the fix the 1x halo spread 2.0 to 2.3 times as far
+    (Chromium and WebKit, macOS); now 0.87 to 1.0. */
+for (const s of [1, 0.3]) {
+  test(`a note glow spreads as far at pixel ratio 1 as at 2 at scale ${s} (#63)`, async ({ browser }) => {
+    const map = (note) => ONE.replace('"notes":{"a":"x"}', note ? '"notes":{"a":"x"}' : '"notes":{}');
+    expect(map(false), "the no-note map differs").not.toBe(ONE);
+    const spread = {};
+    for (const ratio of [1, 2]) {
+      const ctx = await browser.newContext({ deviceScaleFactor: ratio });
+      const rows = [];
+      for (const note of [true, false]) {
+        const page = await newTab(ctx);
+        await loadMermaid(page, map(note));
+        await page.waitForTimeout(200);
+        rows.push(await page.evaluate(async (s) => {
+          const A = window.__apme, net = A.network;
+          net.moveTo({ scale: s, position: { x: 0, y: 0 }, animation: false });
+          for (let i = 0; i < 6; i++) { net.redraw(); await new Promise((d) => setTimeout(d, 50)); }
+          const cv = document.querySelector("#network canvas");
+          const dpr = cv.width / cv.getBoundingClientRect().width;
+          const c = net.canvasToDOM({ x: 0, y: 0 });
+          const g = A.visNodeGeometry("a");
+          const cx = Math.round(c.x * dpr), cy = Math.round((c.y + 3) * dpr);
+          const d = cv.getContext("2d").getImageData(0, cy, cx, 1).data;
+          const L = [];
+          for (let x = cx - 1; x >= 0; x--) L.push(d[x * 4] + d[x * 4 + 1] + d[x * 4 + 2]);
+          /*  Past the body, the 5 unit outset and the 3 px ring. */
+          return { dpr, L, from: Math.ceil(((g.width || 2 * g.radius) / 2 + 5) * s * dpr + 3 * dpr) };
+        }, s));
+        await page.close();
+      }
+      await ctx.close();
+      const [a, b] = rows;
+      expect(a.dpr).toBe(ratio);
+      let sum = 0, mom = 0;
+      for (let i = a.from; i < Math.min(a.L.length, b.L.length); i++) {
+        const v = Math.max(0, a.L[i] - b.L[i]);
+        sum += v; mom += v * (i - a.from) / a.dpr;
+      }
+      expect(sum, `halo light at pixel ratio ${ratio}`).toBeGreaterThan(0);
+      spread[ratio] = mom / sum;
+    }
+    const r = spread[1] / spread[2];
+    expect(r, `mean CSS px the halo reaches past the ring: ${spread[1].toFixed(2)} at 1x, ${spread[2].toFixed(2)} at 2x`).toBeGreaterThan(0.75);
+    expect(r).toBeLessThan(1.33);
   });
 }

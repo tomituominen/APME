@@ -3511,11 +3511,20 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       node's own outline, so a green node glows green, a red node red, etc.
       (see noteGlowColor). */
   var NOTE_GLOW_ALPHA = 0.8;          /* opacity of the tinted ring + halo */
-  var NOTE_GLOW_BLUR  = 14;           /* screen px of halo spread */
+  var NOTE_GLOW_BLUR  = 14;           /* device px of halo spread on a 2x screen (see glowBlurScale) */
   var NOTE_GLOW_RING  = 3;            /* screen px of the crisp ring stroke */
   var NOTE_GLOW_PASSES = 2;           /* stroke repeats to intensify the glow */
   var NOTE_GLOW_OUTSET = 5;           /* px the ring sits OUTSIDE the body */
   var NODE_DEFAULT_BG = "#2d4a63";    /* slate-blue, matches buildOptions default */
+
+  /*  A canvas shadow's blur is in device pixels, untouched by the transform,
+      so the same blur covered twice as many CSS pixels on a 1x screen as on
+      a 2x one: glows were twice as wide on a standard monitor as on Retina
+      (#63). Glow blurs are given for a 2x screen and multiplied by this.
+      An export draws as on a 2x screen (#62), where it is 1. */
+  function glowBlurScale() {
+    return (window.devicePixelRatio || 1) / 2;
+  }
 
   /*  The note glow's colour for a node: its outline tint, but pushed a step
       lighter than the resting outline (lightenHex 0.45 vs the outline's 0.25)
@@ -3572,7 +3581,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     _glowBuildMs = 0;
     _glowDirectMs = 0;
     _glowFrame++;
-    var lowRes = Math.max(1, Math.min(GLOW_MAX_DOWNSCALE, Math.floor(NOTE_GLOW_BLUR / scale / 2 / GLOW_MIN_SIGMA_PX)));
+    var blur = NOTE_GLOW_BLUR * glowBlurScale() / scale;   /* as paintNoteGlow sets it */
+    var lowRes = Math.max(1, Math.min(GLOW_MAX_DOWNSCALE, Math.floor(blur / 2 / GLOW_MIN_SIGMA_PX)));
     _glowBuildCap = lowRes > 1 ? GLOW_BUILDS_FAR : GLOW_BUILDS_PER_FRAME;
     /*  The visible rectangle in canvas units, so a glow that cannot reach
         the screen is neither painted nor built. On a map that does not fit
@@ -3595,12 +3605,12 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
       /*  Half-size of the area the glow can touch: the node body plus the
           outset ring and the blur's reach. shadowBlur is NOT scaled by the
-          canvas transform: it is NOTE_GLOW_BLUR / scale output pixels, and
+          canvas transform: it is `blur` output pixels, and
           the shadow reaches about 1.5 times that (3 sigma). In canvas units
           that is divided by the transform's scale, which includes the view
           scale and the pixel ratio (so it grows as the zoom drops). Capped
           in output pixels so a sprite stays small at extreme zoom-outs. */
-      var m = O + NOTE_GLOW_RING / scale + 2 / ta + Math.min(1.5 * NOTE_GLOW_BLUR / scale, GLOW_REACH_MAX_PX) / ta;
+      var m = O + NOTE_GLOW_RING / scale + 2 / ta + Math.min(1.5 * blur, GLOW_REACH_MAX_PX * glowBlurScale()) / ta;
       var hx = (g.width || 0) / 2, hy = (g.height || 0) / 2;
       var bbOff = "";
       if (n._db) {
@@ -3929,7 +3939,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     return true;
   }
   var GLOW_SPRITE_BYTES = 64 * 1024 * 1024;   /* memory bound of the cache */
-  var GLOW_REACH_MAX_PX = 320;       /* longest halo reach a sprite or clip allows, in output px */
+  var GLOW_REACH_MAX_PX = 320;       /* longest halo reach a sprite or clip allows, in output px on a 2x screen */
   var GLOW_MIN_SIGMA_PX = 6;         /* halo sprites keep at least this blur sigma, in their own pixels */
   var GLOW_MAX_DOWNSCALE = 8;
   var GLOW_BUILDS_PER_FRAME = 24;     /* spread a cold cache over a few frames */
@@ -3959,7 +3969,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     ctx.lineJoin = "round";
     if (part !== "ring") {
       ctx.shadowColor = glow;
-      ctx.shadowBlur = NOTE_GLOW_BLUR / scale;
+      ctx.shadowBlur = NOTE_GLOW_BLUR * glowBlurScale() / scale;
     }
     var aside = 0;
     if (part === "halo") {
@@ -4054,7 +4064,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       ctx.save();
       ctx.strokeStyle = col;
       ctx.shadowColor = col;
-      ctx.shadowBlur = RING_BLUR / scale;
+      ctx.shadowBlur = RING_BLUR * glowBlurScale() / scale;
       ctx.lineWidth = RING_WIDTH / scale;
       ctx.lineJoin = "round";
       ctx.beginPath();
@@ -4080,7 +4090,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     ctx.save();
     ctx.strokeStyle = "#ffb020";
     ctx.shadowColor = "#ffb020";
-    ctx.shadowBlur = 14 / scale;
+    ctx.shadowBlur = 14 * glowBlurScale() / scale;
     ctx.lineWidth = 4 / scale;
     ctx.setLineDash([10 / scale, 6 / scale]);
     ctx.lineJoin = "round";
