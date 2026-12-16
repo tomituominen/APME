@@ -4168,6 +4168,11 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
      modified, so undo and autosave are unaffected.
      =========================================================================== */
   var EXPORT_SCALE = 2;              /* output pixels per canvas unit */
+  /*  An export is drawn as on a screen of this pixel ratio, whatever the
+      real one: vis-network and the note glows size borders, blur and rings
+      in screen pixels, so the same map exported on different screens came
+      out different (#62). 2 is a Retina screen. */
+  var EXPORT_PIXEL_RATIO = 2;
   var EXPORT_MARGIN = 48;            /* canvas units of padding around the graph */
   var EXPORT_NODE_PAD = 26;          /* room for note glows and badges around nodes */
   var EXPORT_MAX_SIDE = 16384;       /* stay inside browser canvas limits */
@@ -4396,7 +4401,6 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     var outH = bounds.h + (legend ? legend.h : 0);
     var f = Math.min(EXPORT_SCALE, EXPORT_MAX_SIDE / outW, EXPORT_MAX_SIDE / outH,
                      Math.sqrt(EXPORT_MAX_AREA / (outW * outH)));
-    var z = f / (window.devicePixelRatio || 1);   /* view scale giving f px per unit */
 
     var out = document.createElement("canvas");
     out.width = Math.round(outW * f);
@@ -4408,15 +4412,36 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     var graphCanvas = document.querySelector("#network canvas");
     var recolour = theme.edge !== EDGE_COLOR;
     _exportTheme = theme;
+    var ratioWas = null;   /* the property it replaced, put back afterwards */
     try {
+      try {
+        var own = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
+        Object.defineProperty(window, "devicePixelRatio", { configurable: true, get: function () { return EXPORT_PIXEL_RATIO; } });
+        ratioWas = { own: own };
+      } catch (e) {}
+      var z = f / (window.devicePixelRatio || 1);   /* view scale giving f px per unit */
       if (recolour) network.setOptions({ edges: { color: { color: theme.edge, highlight: theme.edge, hover: theme.edge } } });
       network.setSize((bounds.w * z) + "px", (bounds.h * z) + "px");
-      network.moveTo({ position: { x: bounds.cx, y: bounds.cy }, scale: z, animation: false });
+      /*  The graph is copied pixel for pixel, never resampled: the canvas is
+          sized in whole screen points, so at a pixel ratio of 2 or more it
+          can be a pixel larger than the graph's area, and stretching it to
+          fit softened every export made on such a screen (#62). The overhang
+          is split to whole pixels, and the view moved by the half pixel left
+          over, so the graph lands on the same pixels at any pixel ratio. */
+      var gw = Math.round(bounds.w * f), gh = Math.round(bounds.h * f);
+      var dx = Math.floor((gw - graphCanvas.width) / 2), dy = Math.floor((gh - graphCanvas.height) / 2);
+      var hx = (gw - graphCanvas.width) / 2 - dx, hy = (gh - graphCanvas.height) / 2 - dy;
+      network.moveTo({ position: { x: bounds.cx - hx / f, y: bounds.cy - hy / f }, scale: z, animation: false });
       visRedrawNow();
-      octx.drawImage(graphCanvas, Math.round((outW - bounds.w) / 2 * f), 0,
-                     Math.round(bounds.w * f), Math.round(bounds.h * f));
+      octx.drawImage(graphCanvas, Math.round((outW - bounds.w) / 2 * f) + dx, dy);
     } finally {
       _exportTheme = null;
+      if (ratioWas) {
+        try {
+          if (ratioWas.own) Object.defineProperty(window, "devicePixelRatio", ratioWas.own);
+          else delete window.devicePixelRatio;
+        } catch (e) {}
+      }
       if (recolour) network.setOptions({ edges: { color: { color: EDGE_COLOR, highlight: EDGE_HILITE_COLOR, hover: EDGE_HILITE_COLOR } } });
       network.setSize("100%", "100%");
       network.moveTo({ position: view.position, scale: view.scale, animation: false });

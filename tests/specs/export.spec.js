@@ -2,7 +2,7 @@
 // theme, numbered note badges with a Notes legend underneath, downloaded or
 // copied to the clipboard. Exporting must never disturb the view, the
 // selection, or the graph itself.
-const { test, expect, loadMermaid, readRepoFile } = require("../helpers/app");
+const { test, expect, loadMermaid, readRepoFile, newTab } = require("../helpers/app");
 
 const SAMPLE = readRepoFile("sample-graph.md");
 const BG = { dark: [0x14, 0x17, 0x1c], light: [0xff, 0xff, 0xff] };
@@ -202,22 +202,20 @@ test("Copy falls back to a download where the clipboard is unavailable", async (
   await expect(app.locator("#status")).toContainText("downloaded instead");
 });
 
-/*  A map too big for 2x is exported at a smaller scale (about 0.13 output
-    pixels per canvas unit here), where each glow's halo fades out in steps
-    of one 8-bit level. Chromium does not add such faint shadow pixels up
-    where glows overlap, so a dense map exported from it lost much of its
-    glow (#61). Twenty noted nodes stacked on one spot against one: the
-    extra light is the halos adding up (their rings and badges cover each
-    other). Every map has twenty notes, the rest on a far corner, so the
-    legend and with it the export scale stay the same; light is measured
-    around the stack against the map with all notes on the corner. On macOS
-    WebKit gives 8.2 times the light of one glow; Chromium gave 1.5 before
-    the fix and 9.0 after. */
-test.describe("export glow far out", () => {
-test.use({ deviceScaleFactor: 1 });   /* the export's glow blur widens with the pixel ratio */
+/*  A map too big for 2x is exported at a smaller scale (about 0.19 output
+    pixels per canvas unit here, as for a 500-node map), where each glow's
+    halo fades out in steps of one 8-bit level. Chromium does not add such
+    faint shadow pixels up where glows overlap, so a dense map exported from
+    it lost much of its glow (#61). Twenty noted nodes stacked on one spot
+    against one: the extra light is the halos adding up (their rings and
+    badges cover each other). Every map has twenty notes, the rest on a far
+    corner, so the legend and with it the export scale stay the same; light
+    is measured around the stack against the map with all notes on the
+    corner. On macOS WebKit gives 11.4 times the light of one glow; Chromium
+    gave 1.2 before the fix and 10.1 after. */
 test("an exported dense map far out keeps its glow where glows overlap (#61)", async ({ app }) => {
   test.setTimeout(60000);
-  const K = 20, C = 15000;
+  const K = 20, C = 10000;
   const map = (here) => {
     const pos = { a: [-C, -C], b: [C, C] }, notes = {}, out = ["flowchart LR"];
     for (let i = 0; i < K; i++) {
@@ -248,8 +246,52 @@ test("an exported dense map far out keeps its glow where glows overlap (#61)", a
     }, [name, 400]);
   }
   const ratio = light.all.light / light.one.light;
-  expect(light.bare.f, "exported well below 2x").toBeLessThan(0.2);
+  expect(light.bare.f, "exported well below 2x").toBeLessThan(0.25);
   expect(light.one.light, "the glow shows").toBeGreaterThan(10000);
   expect(ratio, `${K} stacked glows give ${light.all.light}, one gives ${light.one.light}`).toBeGreaterThan(4);
 });
+
+/*  An export must not depend on the screen it is made on. vis-network and
+    the note glows size node borders, glow blur and rings in screen pixels,
+    and the graph canvas is sized in whole screen points, so the same map
+    exported at pixel ratios 1 and 2 differed in glow size, border width and
+    by a resampled pixel row (#62). Now every export is drawn as on a 2x
+    screen and copied pixel for pixel. Before: about 1.4 percent of the
+    image's brightness, and up to 190 of 255 in single pixels. */
+test("the same map exports to the same image at pixel ratios 1 and 2 (#62)", async ({ browser }) => {
+  test.setTimeout(60000);
+  const shots = [];
+  for (const ratio of [1, 2]) {
+    const ctx = await browser.newContext({ deviceScaleFactor: ratio });
+    const page = await newTab(ctx);
+    await loadMermaid(page, SAMPLE, "sample-graph.md");
+    shots.push(await page.evaluate(() => {
+      const before = window.devicePixelRatio;
+      const A = window.__apme;
+      A.renderExportImage("dark");   /* measures nodes the same way the next render does */
+      const c = A.renderExportImage("dark");
+      return { w: c.width, h: c.height, url: c.toDataURL(), before, after: window.devicePixelRatio };
+    }));
+    await ctx.close();
+  }
+  expect(shots.map((s) => s.after), "the page's own pixel ratio is back after the export").toEqual(shots.map((s) => s.before));
+  expect([shots[0].w, shots[0].h]).toEqual([shots[1].w, shots[1].h]);
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  const diff = await page.evaluate(async ([a, b]) => {
+    const pixels = async (url) => {
+      const img = await new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.src = url; });
+      const c = document.createElement("canvas");
+      c.width = img.width; c.height = img.height;
+      const x = c.getContext("2d");
+      x.drawImage(img, 0, 0);
+      return x.getImageData(0, 0, c.width, c.height).data;
+    };
+    const p = await pixels(a), q = await pixels(b);
+    let n = 0, worst = 0;
+    for (let i = 0; i < p.length; i++) { const d = Math.abs(p[i] - q[i]); if (d) n++; if (d > worst) worst = d; }
+    return { n, worst };
+  }, [shots[0].url, shots[1].url]);
+  await ctx.close();
+  expect(diff, "channel values that differ, and the largest difference").toEqual({ n: 0, worst: 0 });
 });
