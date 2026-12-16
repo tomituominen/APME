@@ -238,7 +238,7 @@ test.describe("note glow cache on a map with many different node sizes", () => {
     expect(r.clips).toBeLessThan(10);
   });
 
-  test("a map zoomed far out still repaints no glow from scratch (#55)", async ({ app }) => {
+  test("a map zoomed far out still repaints no glow from scratch (#58)", async ({ app }) => {
     await loadMermaid(app, genVaried(150));
     await app.evaluate(SPY);
     const r = await app.evaluate(() => {
@@ -279,6 +279,46 @@ test.describe("note glow cache on a map with many different node sizes", () => {
     });
     /*  Before: every frame of the zoom allocated a canvas per noted node. */
     expect(r).toBeLessThan(30);
+  });
+
+  /*  Every zoom, fit or load changes the scale, so the sprite cache starts
+      cold. Far out it needs two sprites per node: a small per-frame build
+      limit kept the slow direct painting going for tens of frames, and with
+      nothing selected no frame ran at all to warm the cache (#58). No
+      pre-warming here. */
+  test("a cold glow cache warms within a few frames, selected or not", async ({ app }) => {
+    await loadMermaid(app, genVaried(400));
+    await app.evaluate(SPY);
+    const r = await app.evaluate(async () => {
+      const A = window.__apme;
+      const st = { frames: 0, clips: -1, c0: 0 };
+      A.network.on("beforeDrawing", () => { st.c0 = window.__glowClips; });
+      A.network.on("afterDrawing", () => { st.frames++; st.clips = window.__glowClips - st.c0; });
+      /*  Nothing selected: only the app's own follow-up redraws can warm it.
+          Wait for them to go quiet, then paint once more and count. */
+      let last = performance.now(), seen = 0;
+      const t0 = performance.now();
+      while (performance.now() - t0 < 3000 && performance.now() - last < 500) {
+        await new Promise((d) => setTimeout(d, 20));
+        if (st.frames !== seen) { seen = st.frames; last = performance.now(); }
+      }
+      const idleFrames = st.frames;
+      A.visRedrawNow();
+      const idle = { frames: idleFrames, clips: st.clips };
+      /*  A zoom step makes the scale new again; then drive frames by hand. */
+      const el = document.querySelector("#network canvas");
+      const b = el.getBoundingClientRect();
+      el.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true, deltaY: 10, clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 }));
+      A.network.selectNodes([A.nodes.getIds()[3]]);
+      let redraws = 0;
+      do { A.visRedrawNow(); redraws++; } while (st.clips !== 0 && redraws < 100);
+      return { idle, redraws, scale: A.network.getScale() };
+    });
+    /*  Before: no frame at all with nothing selected, and 30 to 50 frames
+        to warm a selected 400 node map. */
+    expect(r.idle.clips).toBe(0);
+    expect(r.idle.frames).toBeLessThan(12);
+    expect(r.redraws).toBeLessThan(8);
   });
 
   test("glows of nodes outside the view are neither painted nor built", async ({ app }) => {

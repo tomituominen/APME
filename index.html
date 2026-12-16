@@ -3559,10 +3559,14 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         directly (as before 1.3) and only build once the scale has settled. */
     var scaleKey = scale.toFixed(4);
     var settled = scaleKey === _glowLastScale;
+    if (!settled) _glowFollowN = 0;
     _glowLastScale = scaleKey;
     _glowBuilds = 0;
+    _glowDeferred = false;
+    _glowBuildT0 = performance.now();
     _glowFrame++;
     var lowRes = Math.max(1, Math.min(GLOW_MAX_DOWNSCALE, Math.floor(NOTE_GLOW_BLUR / scale / 2 / GLOW_MIN_SIGMA_PX)));
+    _glowBuildCap = lowRes > 1 ? GLOW_BUILDS_FAR : GLOW_BUILDS_PER_FRAME;
     /*  The visible rectangle in canvas units, so a glow that cannot reach
         the screen is neither painted nor built. On a map that does not fit
         the view (a fresh load starts at scale 1, before the fit) that is
@@ -3648,6 +3652,26 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       ctx.restore();
     }
     for (var ri = 0; ri < rings.length; ri += 3) blitGlowSprite(ctx, tf, rings[ri], rings[ri + 1], rings[ri + 2]);
+    if (_glowDeferred) scheduleGlowFollowUp();
+  }
+
+  /*  Glows left without sprites (scale just changed, or the per-frame build
+      limit) are painted directly, which costs several times a build. With
+      something selected the breathing ring keeps redrawing, but with nothing
+      selected no frame would ever come, leaving the cache cold until the next
+      interaction. So redraw once after things go quiet (debounced, so a zoom
+      in progress does not build sprites for every step), a few times at most
+      per scale. */
+  var _glowFollowTimer = null;
+  var _glowFollowN = 0;
+  function scheduleGlowFollowUp() {
+    if (_glowFollowTimer != null) clearTimeout(_glowFollowTimer);
+    if (_glowFollowN >= GLOW_FOLLOWUPS) { _glowFollowTimer = null; return; }
+    _glowFollowTimer = setTimeout(function () {
+      _glowFollowTimer = null;
+      _glowFollowN++;
+      try { network.redraw(); } catch (e) {}
+    }, 100);
   }
 
   /*  The low-resolution layer the far-out halos are summed into: a cleared
@@ -3675,7 +3699,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       sp._frame = _glowFrame;
       return sp;
     }
-    if (!settled || _glowBuilds >= GLOW_BUILDS_PER_FRAME) return null;
+    if (!settled || _glowBuilds >= _glowBuildCap || (_glowBuilds > 0 && performance.now() - _glowBuildT0 > GLOW_BUILD_MS)) {
+      _glowDeferred = true;
+      return null;
+    }
     var s = devScale / res;                       /* sprite pixels per canvas unit */
     var pw = 2 * Math.ceil(hx * s), ph = 2 * Math.ceil(hy * s);   /* even: the node centre is on a pixel edge */
     if (!(pw > 0 && ph > 0 && pw <= 4096 && ph <= 4096 && pw * ph * 4 <= GLOW_SPRITE_BYTES / 4 && glowRoom(pw * ph * 4))) return null;
@@ -3684,15 +3711,44 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     var sctx = cv.getContext("2d");
     if (!sctx) return null;
     var ehx = pw / (2 * s), ehy = ph / (2 * s);   /* the whole pixels' worth of half size */
-    sctx.scale(s, s);
-    sctx.translate(ehx - g.x, ehy - g.y);
-    paintNoteGlow(sctx, n, g, ehx, ehy, glow, scale, part, res);
+    if (res > 1) {
+      /*  A low-resolution halo is still blurred at full resolution, then
+          shrunk: blurring the tiny low-resolution stroke directly loses most
+          of the faint tail to the browser's 8-bit blur mask (the halo came
+          out about a third dimmer and shorter, #58). */
+      var big = glowScratch(pw * res, ph * res);
+      var bctx = big.getContext("2d");
+      bctx.setTransform(1, 0, 0, 1, 0, 0);
+      bctx.clearRect(0, 0, big.width, big.height);
+      bctx.scale(devScale, devScale);
+      bctx.translate(ehx - g.x, ehy - g.y);
+      paintNoteGlow(bctx, n, g, ehx, ehy, glow, scale, part);
+      sctx.imageSmoothingEnabled = true;
+      sctx.imageSmoothingQuality = "high";
+      sctx.drawImage(big, 0, 0, pw * res, ph * res, 0, 0, pw, ph);
+    } else {
+      sctx.scale(s, s);
+      sctx.translate(ehx - g.x, ehy - g.y);
+      paintNoteGlow(sctx, n, g, ehx, ehy, glow, scale, part);
+    }
     _glowBuilds++;
     cv._frame = _glowFrame;
     cv._k = res; cv._px = pw / 2; cv._py = ph / 2;
     _glowSprites.set(key, cv);
     _glowSpriteBytes += pw * ph * 4;
     return cv;
+  }
+
+  /*  The full-resolution canvas low-resolution halos are painted in before
+      they are shrunk; one, reused, grown when a bigger halo needs it. */
+  var _glowScratch = null;
+  function glowScratch(w, h) {
+    if (!_glowScratch || _glowScratch.width < w || _glowScratch.height < h) {
+      _glowScratch = document.createElement("canvas");
+      _glowScratch.width = Math.max(w, _glowScratch ? _glowScratch.width : 0);
+      _glowScratch.height = Math.max(h, _glowScratch ? _glowScratch.height : 0);
+    }
+    return _glowScratch;
   }
 
   function blitGlowSprite(ctx, tf, sp, cx, cy) {
@@ -3708,6 +3764,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   var _glowSpriteBytes = 0;
   var _glowLastScale = "";
   var _glowBuilds = 0;                /* sprites built this frame */
+  var _glowBuildCap = 24;             /* sprite builds allowed this frame (see GLOW_BUILDS_*) */
+  var _glowBuildT0 = 0;               /* when this frame's glow pass started */
+  var _glowDeferred = false;          /* a glow went without sprites this frame only because of the limits above */
   var _glowFrame = 0;                 /* counts drawNoteGlows calls; sprites remember the last one that used them */
 
   /*  Make room for a sprite of `bytes`, evicting the least recently used.
@@ -3730,13 +3789,18 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   var GLOW_MIN_SIGMA_PX = 6;         /* halo sprites keep at least this blur sigma, in their own pixels */
   var GLOW_MAX_DOWNSCALE = 8;
   var GLOW_BUILDS_PER_FRAME = 24;     /* spread a cold cache over a few frames */
+  /*  Far out every node needs two sprites, and a glow without them is painted
+      directly anyway, so a small count cap only prolonged the slow state
+      (hundreds of nodes took tens of frames to warm). There the limit is the
+      time a frame has spent building instead. */
+  var GLOW_BUILDS_FAR = 600;
+  var GLOW_BUILD_MS = 40;             /* but stop building once a frame has spent this long on it */
+  var GLOW_FOLLOWUPS = 6;             /* redraws per scale to finish a cold cache with nothing driving frames */
 
   /*  `part` is "" (ring and halo, the default), "ring" (the crisp ring only)
-      or "halo" (the blur only, painted at 1/res resolution into a sprite
-      whose transform scales by 1/res: the shadow is then the stroke's
-      shadow moved aside, so the ring itself is not drawn). */
-  function paintNoteGlow(ctx, n, g, hx, hy, glow, scale, part, res) {
-    res = res || 1;
+      or "halo" (the blur only: the shadow is the stroke's shadow moved
+      aside, so the ring itself is not drawn). */
+  function paintNoteGlow(ctx, n, g, hx, hy, glow, scale, part) {
     ctx.save();
     ctx.beginPath();
     ctx.rect(g.x - hx, g.y - hy, 2 * hx, 2 * hy);
@@ -3747,7 +3811,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     ctx.lineJoin = "round";
     if (part !== "ring") {
       ctx.shadowColor = glow;
-      ctx.shadowBlur = NOTE_GLOW_BLUR / scale / res;
+      ctx.shadowBlur = NOTE_GLOW_BLUR / scale;
     }
     var aside = 0;
     if (part === "halo") {

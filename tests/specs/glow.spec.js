@@ -69,3 +69,57 @@ for (const scale of [0.15, 0.1]) {
     expect(r.app, `alpha ${r.d} px left of the node centre (old edge at ${r.oldEdge}), reference ${r.ref}`).toBeGreaterThanOrEqual(Math.ceil(r.ref / 2));
   });
 }
+
+/*  Zoomed far out the halo is cached at low resolution (#58). Blurring the
+    tiny low-resolution stroke directly lost much of the faint tail to the
+    browser's 8-bit blur mask: the halo came out about a third dimmer and
+    shorter than the glow painted directly (0.6 to 0.7 of its light in
+    Chromium, about 0.85 in WebKit; 0.85 to 1.05 now). Compare the light
+    along a row outside one node with the app's own glow routine. */
+const ONE = [
+  "flowchart LR",
+  '%% APM-DATA: {"v":1,"dir":"LR","master":"a","pos":{"a":[0,0]},"notes":{"a":"x"}}',
+  '  a(("a"))',
+  "  style a fill:#b3434a",
+].join("\n");
+
+for (const scale of [0.3, 0.15]) {
+  test(`a far-out note glow is as bright as one painted directly at scale ${scale}`, async ({ app }) => {
+    await loadMermaid(app, ONE);
+    await app.waitForTimeout(200);
+    const r = await app.evaluate(async (s) => {
+      const A = window.__apme, net = A.network;
+      net.unselectAll();
+      net.moveTo({ scale: s, position: { x: 0, y: 0 }, animation: false });
+      for (let i = 0; i < 6; i++) { net.redraw(); await new Promise((d) => setTimeout(d, 50)); }
+      const cv = document.querySelector("#network canvas");
+      const g = A.visNodeGeometry("a"), n = A.nodes.get("a"), sc = net.getScale();
+      const c = net.canvasToDOM({ x: 0, y: 0 });
+      const dpr = cv.width / cv.getBoundingClientRect().width;
+      const cx = Math.round(c.x * dpr), cy = Math.round(c.y * dpr) + 12;
+      const appRow = cv.getContext("2d").getImageData(0, cy, cv.width, 1).data;
+      /*  The same row without the note: the canvas also draws a dot grid,
+          so the glow is the difference. */
+      A.nodes.update({ id: "a", _note: "" });
+      net.redraw(); await new Promise((d) => setTimeout(d, 50));
+      const bareRow = cv.getContext("2d").getImageData(0, cy, cv.width, 1).data;
+      const ref = document.createElement("canvas");
+      ref.width = cv.width; ref.height = cv.height;
+      const rctx = ref.getContext("2d");
+      rctx.setTransform(sc * dpr, 0, 0, sc * dpr, c.x * dpr, c.y * dpr);
+      A.paintNoteGlow(rctx, n, g, 1e5, 1e5, A.noteGlowColor(n), sc);
+      const refRow = rctx.getImageData(0, cy, cv.width, 1).data;
+      /*  From just outside the ring to as far as the reference reaches. */
+      const half = (g.width || 2 * g.radius) / 2;
+      const from = Math.ceil((half + 5 + 3 / sc) * sc * dpr) + 3;
+      let a = 0, b = 0;
+      for (let d = from; d < cx; d++) {
+        const i = (cx - d) * 4 + 3;
+        a += Math.max(0, appRow[i] - bareRow[i]); b += refRow[i];
+      }
+      return { app: a, ref: b };
+    }, scale);
+    expect(r.ref, "the reference glow reaches past the ring").toBeGreaterThan(50);
+    expect(r.app / r.ref, `halo light ${r.app} against ${r.ref} painted directly`).toBeGreaterThan(0.8);
+  });
+}
