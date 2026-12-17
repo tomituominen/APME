@@ -2350,7 +2350,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   function closePopupsExcept(keep) {
     if (edgeAddSource) cancelEdgeAdd();
     if (colorPicker && keep !== colorPicker) hideColorPicker();
-    if (noteEditor && keep !== noteEditor) hideNoteEditor();
+    if (noteEditor && keep !== noteEditor) closeNoteEditorKeeping();
     if (exportPanel && keep !== exportPanel) hideExportPanel();
   }
 
@@ -2382,10 +2382,11 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       is the popup's own hide function. Call once when the popup is built. */
   function registerPopupDismiss(getEl, hide, opts) {
     opts = opts || {};
+    var outside = opts.outside || hide;   /* what a click outside does */
     document.addEventListener("mousedown", function (e) {
       var el = getEl();
       if (!el || el.classList.contains("hidden")) return;
-      if (!el.contains(e.target)) hide();
+      if (!el.contains(e.target)) outside();
     });
     if (opts.escape) {
       document.addEventListener("keydown", function (e) {
@@ -2603,7 +2604,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     }, true);
     /*  Escape also closes it when focus is on its Save/Cancel buttons (the
         textarea handler above only sees keys typed in the textarea). */
-    registerPopupDismiss(function () { return noteEditor; }, hideNoteEditor, { escape: true });
+    registerPopupDismiss(function () { return noteEditor; }, hideNoteEditor,
+      { escape: true, outside: closeNoteEditorKeeping });
     return noteEditor;
   }
 
@@ -2650,6 +2652,18 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     });
     flashStatus(text.length === 0 ? "Note cleared" : "Note saved");
     hideNoteEditor();
+  }
+
+  /*  Close the note editor without losing what was typed: only Escape and
+      Cancel discard it. A click outside (the canvas, a toolbar button) or
+      another popup opening saves a changed note, as the label editor does
+      on blur (#92); an unchanged one just closes, with no "Note saved". */
+  function closeNoteEditorKeeping() {
+    if (!noteEditor || noteEditorNodeId == null) return;
+    var n = nodes.get(noteEditorNodeId);
+    var was = n && typeof n._note === "string" ? n._note : "";
+    if (n && noteEditor.querySelector("textarea").value.trim() !== was) commitNoteEditor();
+    else hideNoteEditor();
   }
 
   function hideNoteEditor() {

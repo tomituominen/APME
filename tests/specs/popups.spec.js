@@ -448,3 +448,60 @@ test.describe("Toolbar buttons commit an open label editor first (#83)", () => {
     expect(await app.evaluate((i) => window.__apme.nodes.get(i).label, id)).toBe("Typed");
   });
 });
+
+test.describe("Closing the note editor any way but Esc or Cancel keeps the note (#92)", () => {
+  async function typeNote(app, label, text) {
+    const id = await setup(app, label);
+    await app.keyboard.press("e");
+    await expect(app.locator("#note-editor textarea")).toBeFocused();
+    await app.keyboard.type(text);
+    return id;
+  }
+  const note = (app, id) => app.evaluate((i) => window.__apme.nodes.get(i)._note || "", id);
+
+  test("a click on the canvas saves it, as one undo step", async ({ app }) => {
+    const id = await typeNote(app, "B", "kept on click");
+    const box = await app.locator("#network").boundingBox();
+    await app.mouse.click(box.x + 30, box.y + box.height - 30);
+    await expect(app.locator("#note-editor")).toBeHidden();
+    expect(await note(app, id)).toBe("kept on click");
+    await app.evaluate(() => window.__apme.undo());
+    expect(await note(app, id)).toBe("");
+  });
+
+  test("Save in the toolbar saves it into the file", async ({ app }) => {
+    const id = await typeNote(app, "B", "kept on Save");
+    onDialog(app, (d) => (d.type() === "prompt" ? d.accept("noted.md") : d.dismiss()));
+    const [download] = await Promise.all([
+      app.waitForEvent("download"),
+      app.locator("#btn-save").click(),
+    ]);
+    expect(await note(app, id)).toBe("kept on Save");
+    expect(require("fs").readFileSync(await download.path(), "utf8")).toContain("kept on Save");
+  });
+
+  test("another popup opening from the keyboard saves it", async ({ app }) => {
+    const id = await typeNote(app, "B", "kept on switch");
+    await app.evaluate(() => document.querySelector("#network .vis-network").focus());
+    await app.keyboard.press("x");
+    await expect(app.locator("#export-panel")).toBeVisible();
+    await expect(app.locator("#note-editor")).toBeHidden();
+    expect(await note(app, id)).toBe("kept on switch");
+  });
+
+  test("Cancel still discards it", async ({ app }) => {
+    const id = await typeNote(app, "B", "thrown away");
+    await app.locator("#note-editor button.cancel").click();
+    await expect(app.locator("#note-editor")).toBeHidden();
+    expect(await note(app, id)).toBe("");
+  });
+
+  test("an unchanged note closes without a save", async ({ app }) => {
+    const id = await typeNote(app, "B", "");
+    const box = await app.locator("#network").boundingBox();
+    await app.mouse.click(box.x + 30, box.y + box.height - 30);
+    await expect(app.locator("#note-editor")).toBeHidden();
+    expect(await app.locator("#status").textContent()).not.toContain("Note");
+    expect(await app.evaluate((i) => "_note" in window.__apme.nodes.get(i), id)).toBe(false);
+  });
+});

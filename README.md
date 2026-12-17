@@ -79,7 +79,7 @@ flowchart RL
 | **Tab**         | Chain a new node off the selected one (Shift+Tab reverses the edge) |
 | **Enter**       | Sibling: new node sharing parents               |
 | **C**           | Connect: click a target node, or use **← ↑ → ↓** to highlight one and **Enter** to draw the edge (**Esc** cancels) |
-| **E**           | Add / edit the note on the selected node        |
+| **E**           | Add / edit the note on the selected node (**Enter** or a click outside saves it, **Esc** cancels) |
 | **← ↑ → ↓**     | Move the selection to the nearest node; the opposite arrow steps back the way you came |
 | **R**           | Rename selected node                            |
 | **Del** / **Backspace** | Delete selected (with cascade); the master node is never deleted |
