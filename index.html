@@ -5574,9 +5574,14 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         old multiline-regex `$` did. [\s\S] spans those characters. */
     var lines = String(body || "").split(/\r?\n/);
     for (var i = 0; i < lines.length; i++) {
-      var m = /^\s*%%\s*APM-DATA\s*:\s*(\{[\s\S]*\})\s*$/.exec(lines[i]);
+      var m = /^\s*%%\s*APM-DATA\s*:([\s\S]*)$/.exec(lines[i]);
       if (!m) continue;
-      try { return JSON.parse(m[1]); } catch (e) { return null; }
+      /*  false, not null: the line is there but unreadable (cut off,
+          hand-edited), which the loader reports (#81). */
+      try {
+        var d = JSON.parse(m[1]);
+        return d && typeof d === "object" && !Array.isArray(d) ? d : false;
+      } catch (e) { return false; }
     }
     return null;
   }
@@ -5887,6 +5892,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   function loadMermaid(text, filename) {
     var body = stripMermaidFence(text);
     var meta = extractAPMData(body);
+    var metaUnreadable = meta === false;
+    if (metaUnreadable) meta = null;
     var parsed;
     try {
       parsed = parseMermaidBody(body);
@@ -6085,6 +6092,13 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     }
     flashStatus("Loaded " + (filename || "graph") + " (" + nodes.length + " nodes, " + edges.length + " edges)" + cut);
     resetHistory();   /* a loaded file (Open or crash recovery) starts a fresh history */
+    if (metaUnreadable) {
+      /*  The map itself loaded; its layout data didn't. Say so before the
+          user saves, which would write the map without it (#81). */
+      window.alert("This file's APM-DATA line couldn't be read, so node positions, " +
+        "notes and bent lines were not restored. The map was laid out automatically.\n\n" +
+        "Saving will write the map without them; keep the original file if you need them.");
+    }
     return true;
   }
 

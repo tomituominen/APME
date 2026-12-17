@@ -1,4 +1,4 @@
-const { test, expect, loadMermaid, readRepoFile } = require("../helpers/app");
+const { test, expect, loadMermaid, onDialog, readRepoFile } = require("../helpers/app");
 
 const SAMPLE = readRepoFile("sample-graph.md");
 
@@ -118,4 +118,29 @@ test("malformed APM-DATA is ignored rather than breaking the import", async ({ a
   const s = await snapshot(app);
   expect(Object.keys(s.nodes).sort()).toEqual(["m", "x"]);
   expect(s.edges["m|x"]).toBeDefined();
+});
+
+test.describe("a damaged APM-DATA line is reported (#81)", () => {
+  const BODY = '  m(("Root"))\n  x["Leaf ①"]\n  m --- x\n';
+  async function open(app, text) {
+    const alerts = [];
+    onDialog(app, (d) => { alerts.push(d.message()); return d.dismiss(); });
+    await loadMermaid(app, text);
+    return alerts;
+  }
+
+  test("a cut-off line loads the map and warns", async ({ app }) => {
+    const alerts = await open(app, 'flowchart RL\n%% APM-DATA: {"v":1,"dir":"RL","master":"m","pos":{"m":[0,0],"x":[-400,0]},"notes":{"x":"a note"\n' + BODY);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toContain("APM-DATA line couldn't be read");
+    expect(await app.evaluate(() => window.__apme.nodes.getIds().sort())).toEqual(["m", "x"]);
+  });
+
+  test("a file without an APM-DATA line loads silently", async ({ app }) => {
+    expect(await open(app, "flowchart RL\n" + BODY)).toEqual([]);
+  });
+
+  test("a readable APM-DATA line loads silently", async ({ app }) => {
+    expect(await open(app, 'flowchart RL\n%% APM-DATA: {"v":1,"dir":"RL","master":"m","pos":{},"notes":{"x":"a note"}}\n' + BODY)).toEqual([]);
+  });
 });
