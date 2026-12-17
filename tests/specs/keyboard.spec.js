@@ -491,3 +491,43 @@ test.describe("the master node can't be deleted (#80)", () => {
     expect(await nodeCount(app)).toBe(0);
   });
 });
+
+test.describe("Enter, the arrows and Delete leave Cmd, Ctrl and Alt to the browser (#89)", () => {
+  for (const key of ["Control+Enter", "Meta+Enter", "Alt+Enter"]) {
+    test(`${key} adds no node`, async ({ app }) => {
+      await setup(app);
+      await trackPrevented(app);
+      await app.keyboard.press(key);
+      await app.waitForTimeout(100);
+      expect(await nodeCount(app)).toBe(3);
+      await expect(app.locator("#inline-editor")).toBeHidden();
+      expect(await prevented(app, "Enter")).toBe(false);
+    });
+  }
+
+  for (const key of ["Control+Backspace", "Meta+Backspace", "Alt+Delete"]) {
+    test(`${key} deletes nothing`, async ({ app }) => {
+      await setup(app);
+      await app.keyboard.press(key);
+      await app.waitForTimeout(100);
+      expect(await nodeCount(app)).toBe(3);
+    });
+  }
+
+  for (const key of ["Alt+ArrowDown", "Control+ArrowRight", "Meta+ArrowDown"]) {
+    test(`${key} keeps the selection and its default`, async ({ app }) => {
+      const id = await setup(app);
+      await trackPrevented(app);
+      await app.keyboard.press(key);
+      expect(await prevented(app, key.split("+")[1])).toBe(false);
+      expect(await app.evaluate(() => window.__apme.network.getSelectedNodes())).toEqual([id]);
+    });
+  }
+
+  test("Shift still works: Shift+Enter adds a sibling", async ({ app }) => {
+    await setup(app);
+    await app.keyboard.press("Shift+Enter");
+    await expect(app.locator("#inline-editor")).toBeVisible();
+    expect(await nodeCount(app)).toBe(4);
+  });
+});

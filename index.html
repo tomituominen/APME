@@ -6265,6 +6265,14 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       }
     }
 
+    /*  Tab, Enter, the arrows and Delete act on the graph only when pressed
+        alone or with Shift, like the letter shortcuts: with Cmd, Ctrl or
+        Alt they belong to the browser and the OS (Back and Forward, line
+        start and end, switching tabs), so Ctrl+Enter mustn't add a node and
+        Ctrl+Backspace mustn't delete one (#89). */
+    if ((e.ctrlKey || e.metaKey || e.altKey) &&
+        /^(Tab|Enter|Delete|Backspace|ArrowLeft|ArrowRight|ArrowUp|ArrowDown)$/.test(e.key)) return;
+
     /* Tab: chain a new node off the selected one (or create the first node). */
     if (e.key === "Tab" && !typing && !onButton) {
       if (!network) return;
