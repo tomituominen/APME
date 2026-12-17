@@ -4,6 +4,9 @@
 const { test, expect, loadMermaid, onDialog, readRepoFile } = require("../helpers/app");
 
 const save = (page) => page.evaluate(() => window.__apme.exportMermaid());
+// The status line is a flash that clears itself, so read it once instead of
+// waiting for a "doesn't contain" check, which would pass once it is gone (#79).
+const statusText = (page) => page.locator("#status").textContent();
 
 /** Labels, dotted style and bends of every edge, in file order. */
 function edgeState(page) {
@@ -190,7 +193,7 @@ test.describe("';' splits statements only outside label text (#28)", () => {
       nodes: ["C=a; b", "D=D", "E=c; d", "F=e; f", "G=G", "H=H"],
       edges: ["C>D", "E>F", "G>H:x; y"],
     });
-    await expect(app.locator("#status")).not.toContainText("skipped");
+    expect(await statusText(app)).not.toContain("skipped");
   });
 
   test("still splits between quoted statements", async ({ app }) => {
@@ -204,12 +207,12 @@ test("ids that start with an ignored keyword still load (#8)", async ({ app }) =
   const ids = await app.evaluate(() => window.__apme.nodes.getIds().sort());
   expect(ids).toEqual(["class1", "click_a", "direction_x", "end-user", "endpoint", "subgraph1"]);
   expect(await app.evaluate(() => window.__apme.edges.length)).toBe(3);
-  await expect(app.locator("#status")).not.toContainText("skipped");
+  expect(await statusText(app)).not.toContain("skipped");
 });
 
 test("the sample map and a full export load with no skipped lines (#8)", async ({ app }) => {
   await loadMermaid(app, readRepoFile("sample-graph.md"), "sample-graph.md");
-  await expect(app.locator("#status")).not.toContainText("skipped");
+  expect(await statusText(app)).not.toContain("skipped");
   await loadMermaid(app, ['flowchart LR', '  m(("Root"))', '  a["A"]', '  b[("Store")]', "  m --- a", "  a -.- b", "  style a fill:#b35c00"].join("\n"));
   await app.evaluate(() => {
     const A = window.__apme;
@@ -219,7 +222,7 @@ test("the sample map and a full export load with no skipped lines (#8)", async (
   });
   await app.locator("#curve-select").selectOption("linear");
   await loadMermaid(app, await save(app), "full.md");
-  await expect(app.locator("#status")).not.toContainText("skipped");
+  expect(await statusText(app)).not.toContain("skipped");
 });
 
 test.describe("edge bends are limited to 5 edge lengths (#29)", () => {

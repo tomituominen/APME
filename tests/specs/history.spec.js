@@ -371,7 +371,8 @@ test("the shortcut edits text inside the label editor, not the graph", async ({ 
   await app.keyboard.type("XYZ");
   await app.keyboard.press(UNDO);
   await expect(editor).toBeFocused();
-  await expect(status(app)).not.toHaveText(/Undo|Nothing to undo/);
+  // Read once: the status flash clears itself (#79).
+  expect(await status(app).textContent()).not.toMatch(/Undo|Nothing to undo/);
   expect(await app.evaluate(() => window.__apme.nodes.length)).toBe(4);
 });
 
