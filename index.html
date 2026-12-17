@@ -5434,8 +5434,11 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
           if (!h) return;
           return h.getFile().then(function (file) {
             return file.text().then(function (text) {
-              loadMermaid(text, file.name);   /* clears the graph (and the old handle) */
-              fileHandle = h;                  /* …so adopt the new handle AFTER */
+              /*  A loaded file clears the graph (and the old handle), so
+                  adopt the new handle AFTER. A rejected file changes
+                  nothing, the handle included: else Save would write the
+                  map over a file that isn't one (#67). */
+              if (loadMermaid(text, file.name)) fileHandle = h;
             });
           });
         })
@@ -5777,6 +5780,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     });
   }
 
+  /*  Replace the graph with the one in `text`. Returns true when it loaded,
+      false when the text was rejected (after an alert), in which case
+      nothing changed. */
   function loadMermaid(text, filename) {
     var body = stripMermaidFence(text);
     var meta = extractAPMData(body);
@@ -5785,11 +5791,11 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       parsed = parseMermaidBody(body);
     } catch (err) {
       window.alert("Failed to parse Mermaid file:\n\n" + (err && err.message ? err.message : err));
-      return;
+      return false;
     }
     if (!parsed || (parsed.nodes.length === 0 && parsed.edges.length === 0)) {
       window.alert("Mermaid file contained no nodes or edges.");
-      return;
+      return false;
     }
     if (meta) remapMetaIds(meta, parsed.idMap);
 
@@ -5967,6 +5973,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     }
     flashStatus("Loaded " + (filename || "graph") + " (" + nodes.length + " nodes, " + edges.length + " edges)" + cut);
     resetHistory();   /* a loaded file (Open or crash recovery) starts a fresh history */
+    return true;
   }
 
   /* ---------- Wiring ---------- */
@@ -5975,8 +5982,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     var file = ev.target.files && ev.target.files[0];
     if (!file) return;
     /*  A download-opened file has no writable handle; Save will prompt for a
-        name rather than silently overwrite the wrong file. */
-    fileHandle = null;
+        name rather than silently overwrite the wrong file. Loading clears
+        the handle (clearGraph); a rejected file leaves it as it was (#67). */
     var reader = new FileReader();
     reader.onload = function () { loadMermaid(String(reader.result), file.name); };
     reader.onerror = function () { window.alert("Could not read file: " + reader.error); };

@@ -47,3 +47,37 @@ test("Open asks before discarding unsaved changes (#10)", async ({ app }) => {
   onDialog(app, (d) => d.accept());
   await Promise.all([app.waitForEvent("filechooser"), app.locator("#btn-open").click()]);
 });
+
+test("opening a file that isn't a map leaves Save's target alone (#67)", async ({ app }) => {
+  // Stand in for the File System Access API: each picker hands out a fake
+  // handle and every write is recorded.
+  await app.evaluate((sample) => {
+    window.__writes = [];
+    const handle = (name, text) => ({
+      name,
+      getFile: async () => new File([text], name),
+      queryPermission: async () => "granted",
+      requestPermission: async () => "granted",
+      createWritable: async () => ({
+        write: async () => { window.__writes.push(name); },
+        close: async () => {},
+      }),
+    });
+    window.__next = [handle("map.md", sample)];
+    window.showOpenFilePicker = async () => window.__next;
+    window.showSaveFilePicker = async () => handle("picked.md", "");
+    window.__readme = [handle("README.md", "# Readme\n\nJust prose, no diagram.\n")];
+  }, SAMPLE);
+  await app.locator("#btn-open").click();
+  await expect.poll(() => app.evaluate(() => window.__apme.nodes.length)).toBe(6);
+
+  const alerts = [];
+  onDialog(app, (d) => { alerts.push(d.message()); return d.dismiss(); });
+  await app.evaluate(() => { window.__next = window.__readme; });
+  await app.locator("#btn-open").click();
+  await expect.poll(() => alerts).toEqual(["Mermaid file contained no nodes or edges."]);
+  expect(await app.evaluate(() => window.__apme.nodes.length), "the map is still there").toBe(6);
+
+  await app.locator("#btn-save").click();
+  await expect.poll(() => app.evaluate(() => window.__writes)).toEqual(["map.md"]);
+});
