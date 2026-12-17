@@ -329,3 +329,49 @@ test.describe("Saving removes older drafts of the same file (#84)", () => {
     await b.close();
   });
 });
+
+test.describe("a save only removes drafts of tabs that closed (#95)", () => {
+  const labels = (page) => page.evaluate((k) => Object.keys(localStorage)
+    .filter((key) => key.startsWith(k + ":"))
+    .map((key) => JSON.parse(localStorage.getItem(key)))
+    .map((d) => d.mermaid.match(/a\["([^"]*)"\]/)[1] + (d.closed ? " (closed)" : "")), AUTOSAVE_KEY);
+  async function saveIn(page, name) {
+    await page.evaluate((n) => { window.prompt = () => n; }, name);
+    await Promise.all([page.waitForEvent("download"), page.locator("#btn-save").click()]);
+    await page.waitForTimeout(500); // the open-tabs check before the cleanup
+  }
+
+  test("a tab that stops answering (frozen) keeps its draft", async ({ app, context }) => {
+    await makeDirtyDraft(app, "FROZEN");
+    // What a frozen tab looks like to the others: it never answers the ping.
+    await app.evaluate(() => { BroadcastChannel.prototype.postMessage = function () {}; });
+    const b = await newTab(context);
+    await makeDirtyDraft(b, "B-SAVED");
+    await saveIn(b, "draft.md");
+    expect(await labels(b)).toEqual(["FROZEN"]);
+    await b.close();
+  });
+
+  test("a closed tab marks its draft, and a save then removes it", async ({ app, context }) => {
+    const a = await newTab(context);
+    await makeDirtyDraft(a, "CLOSED");
+    await a.close({ runBeforeUnload: true });   // a real close: unload events run
+    await app.waitForTimeout(200);
+    expect(await labels(app)).toEqual(["CLOSED (closed)"]);
+    await makeDirtyDraft(app, "SAVED");
+    await saveIn(app, "draft.md");
+    expect(await labels(app)).toEqual([]);
+  });
+
+  test("a crashed tab's draft (never marked) survives the save and is offered", async ({ app }) => {
+    await app.evaluate(() => {
+      localStorage.setItem("apme:autosave:v1:crashed", JSON.stringify({ v: 1, mermaid: 'flowchart RL\n  m(("Master"))\n  a["CRASHED"]\n  m --- a\n', filename: "draft.md", savedAt: Date.now() - 1000 }));
+    });
+    await makeDirtyDraft(app, "SAVED");
+    await saveIn(app, "draft.md");
+    expect(await labels(app)).toEqual(["CRASHED"]);
+    await reload(app);
+    await app.locator("#recovery-banner button.rb-primary").click();
+    expect(await app.evaluate(() => window.__apme.nodes.get("a").label)).toBe("CRASHED");
+  });
+});

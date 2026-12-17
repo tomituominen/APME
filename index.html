@@ -703,6 +703,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
        until Restore or Discard (see startRecoveryCheck).
      - Saving a map removes the drafts of the same file left by closed tabs:
        they hold older work than the saved file (dropOlderDraftsOf, #84).
+       Closed means the tab said so as it unloaded (markDraftClosed): a
+       frozen tab can't answer the ping either, and its draft is kept.
      =========================================================================== */
   var AUTOSAVE_KEY = "apme:autosave:v1";            /* pre-1.1 single slot: read, never written */
   var AUTOSAVE_PREFIX = AUTOSAVE_KEY + ":";          /* + tab id */
@@ -770,9 +772,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         if (md === lastSavedSignature) {
           localStorage.removeItem(key);        /* matches the saved file → no draft needed */
         } else {
-          localStorage.setItem(key, JSON.stringify({
-            v: 1, mermaid: md, filename: lastFilename || null, savedAt: Date.now()
-          }));
+          var draft = { v: 1, mermaid: md, filename: lastFilename || null, savedAt: Date.now() };
+          if (_tabClosing) draft.closed = true;   /* see markDraftClosed */
+          localStorage.setItem(key, JSON.stringify(draft));
         }
       }
     } catch (e) {
@@ -794,6 +796,28 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   function flushAutosave() {
     if (_autosaveTimer) { clearTimeout(_autosaveTimer); _autosaveTimer = null; }
     writeAutosaveNow();
+  }
+
+  /*  Record in this tab's draft, if it has one, that the tab closed: then
+      a save in another tab may remove it (dropOlderDraftsOf). A tab that is
+      merely frozen or discarded by the browser can't answer the open-tabs
+      ping either, but never gets here, so its draft, maybe the only copy of
+      its work, is kept. Any later write (a tab restored from the
+      back/forward cache, see pageshow) replaces the draft and drops the
+      mark. */
+  var _tabClosing = false;
+  function markDraftClosed() {
+    /*  Writes later in the same unload keep the mark: Chromium fires the
+        hidden visibilitychange (which flushes) after pagehide. */
+    _tabClosing = true;
+    if (!autosaveAvailable()) return;
+    try {
+      var key = myDraftKey();
+      var d = readDraft(key);
+      if (!d) return;   /* never create a draft just to mark it */
+      d.closed = true;
+      localStorage.setItem(key, JSON.stringify(d));
+    } catch (e) {}
   }
 
   function removeDraft(key) {
@@ -892,12 +916,16 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       tabs are older than what was saved, and restoring one would bring back
       older work (#84). Remove them. "Of it" means the same file name as the
       map had while it was edited; the default name is shared by every new
-      map, so those drafts are kept. Drafts of open tabs are never touched. */
+      map, so those drafts are kept. Drafts of open tabs are never touched.
+      Nor is a draft whose tab didn't mark it closed: not answering the ping
+      may only mean the browser froze that tab (#95). That includes a
+      crashed tab's draft, which the next load offers as before. */
   function dropOlderDraftsOf(name, savedAt) {
     if (!name || name === DEFAULT_FILENAME || !autosaveAvailable()) return;
     pingOpenTabs(function (live) {
       forEachOrphanDraft(live, function (k, d) {
         if (d.filename !== name || !((d.savedAt || 0) < savedAt)) return;
+        if (!d.closed && k !== AUTOSAVE_KEY) return;   /* pre-1.1 slot: no tab owns it */
         removeDraft(k);
         if (k === _pendingDraftKey) {
           /* The banner offers this draft: it's gone, so is the offer. */
@@ -7194,7 +7222,13 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     window.addEventListener("visibilitychange", function () {
       if (document.visibilityState === "hidden") flushAutosave();
     });
-    window.addEventListener("pagehide", flushAutosave);
+    window.addEventListener("pagehide", function (e) {
+      flushAutosave();
+      /*  A page going into the back/forward cache may come back, so only a
+          real unload counts as closing (see markDraftClosed). */
+      if (!e.persisted) markDraftClosed();
+    });
+    window.addEventListener("pageshow", function () { _tabClosing = false; });
 
     /* Crash recovery: if a closed or crashed tab left unsaved work, surface
        a non-blocking banner offering Restore / Discard (startRecoveryCheck). */
