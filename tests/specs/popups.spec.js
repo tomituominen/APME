@@ -413,3 +413,39 @@ test.describe("Cmd/Ctrl+S and Cmd/Ctrl+O work in the note editor (#73)", () => {
     expect(await app.evaluate((i) => window.__apme.nodes.get(i)._note, id)).toBe("kept");
   });
 });
+
+test.describe("Toolbar buttons commit an open label editor first (#83)", () => {
+  async function typeUncommitted(app, label) {
+    await app.keyboard.press("r");
+    await expect(app.locator("#inline-editor")).toBeFocused();
+    await app.keyboard.press("ControlOrMeta+a");
+    await app.keyboard.type(label);
+  }
+
+  test("Save writes the typed label, as one undo step", async ({ app }) => {
+    const id = await setup(app, "B");
+    await typeUncommitted(app, "Typed");
+    onDialog(app, (d) => (d.type() === "prompt" ? d.accept("typed.md") : d.dismiss()));
+    const [download] = await Promise.all([
+      app.waitForEvent("download"),
+      app.locator("#btn-save").click(),
+    ]);
+    await expect(app.locator("#inline-editor")).toBeHidden();
+    const saved = require("fs").readFileSync(await download.path(), "utf8");
+    expect(saved).toContain('["Typed"]');
+    expect(await app.evaluate(() => window.__apme.hasUnsavedChanges())).toBe(false);
+    await app.evaluate(() => window.__apme.undo());
+    expect(await app.evaluate((i) => window.__apme.nodes.get(i).label, id)).toBe("B");
+  });
+
+  test("Open asks before dropping the typed label", async ({ app }) => {
+    const id = await setup(app, "B");
+    await typeUncommitted(app, "Typed");
+    const asked = [];
+    onDialog(app, (d) => { asked.push(d.message()); return d.dismiss(); });
+    await app.locator("#btn-open").click();
+    expect(asked).toEqual(["Discard your unsaved changes and open another file?"]);
+    expect(await app.evaluate((i) => window.__apme.nodes.get(i).label, id)).toBe("Typed");
+  });
+
+});

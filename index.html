@@ -6945,9 +6945,15 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         link: the keyboard handler ignores graph shortcuts while one has
         focus, so N, Delete and the rest would stop working until the canvas
         is clicked. Keyboard users can still Tab to them. (Not the curve
-        <select>, which needs focus to open.) */
+        <select>, which needs focus to open.)
+        Keeping focus also means an open label editor never blurs, so commit
+        it here, as the blur would have: else Save would write the old label
+        and Open or New would drop the typed one unasked (#83). */
     document.querySelectorAll("#toolbar button, #toolbar a").forEach(function (el) {
-      el.addEventListener("mousedown", function (e) { e.preventDefault(); });
+      el.addEventListener("mousedown", function (e) {
+        e.preventDefault();
+        if (inlineEditor && inlineEditor.style.display !== "none" && !inlineEditorClosing) commitInlineEditor();
+      });
     });
 
     /*  Curve-style dropdown: populate from CURVE_TYPES, default to the current
