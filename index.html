@@ -6619,7 +6619,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       look for normal-sized nodes) and an edge-clearance term (half-heights +
       SIBLING_GAP) so tall nodes never overlap. `prev` ({center, half} of the
       previous cluster's last node, or null) lets adjacent clusters keep clear
-      of each other too. Returns {center, half} of this stack's last node. */
+      of each other too. Returns {center, half} of this stack's last node.
+      A node that would land on a pinned node (one the user placed, or that
+      came from the file with a position) moves down until it is clear, and
+      the rest of the stack follows; pinned nodes never move (#86). */
   function layoutStack(ids, levelX, centre, prev) {
     var n = ids.length;
     if (n === 0) return prev;
@@ -6638,8 +6641,46 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       var need = (prev.center + minStep) - (off[0] + shift);
       if (need > 0) shift += need;
     }
-    for (var j = 0; j < n; j++) placeNode(ids[j], levelX, off[j] + shift);
-    return { center: off[n - 1] + shift, half: hs[n - 1] / 2 };
+    var ys = off.map(function (o) { return o + shift; });
+    if (_layoutObstacles && _layoutObstacles.length > 0) {
+      for (var k = 0; k < n; k++) {
+        if (k > 0) ys[k] = Math.max(ys[k], ys[k - 1] + (off[k] - off[k - 1]));
+        ys[k] = clearOfPinned(levelX, ys[k], nodeWidthFor(ids[k]), hs[k]);
+      }
+    }
+    for (var j = 0; j < n; j++) placeNode(ids[j], levelX, ys[j]);
+    return { center: ys[n - 1], half: hs[n - 1] / 2 };
+  }
+
+  /*  Pinned nodes' boxes for the running autoLayout pass ({x, y, w, h}), or
+      null outside it. */
+  var _layoutObstacles = null;
+
+  function collectPinnedObstacles() {
+    var pinned = [];
+    nodes.forEach(function (n) { if (n._pinned) pinned.push(n.id); });
+    if (pinned.length === 0) return null;
+    var ps;
+    try { ps = network.getPositions(pinned); } catch (e) { return null; }
+    return pinned.filter(function (id) { return ps[id]; }).map(function (id) {
+      return { x: ps[id].x, y: ps[id].y, w: nodeWidthFor(id), h: nodeHeightFor(id) };
+    });
+  }
+
+  /*  The nearest y at or below `y` where a w x h box centred at x keeps
+      SIBLING_GAP clear of every pinned node's box. */
+  function clearOfPinned(x, y, w, h) {
+    for (var guard = 0; guard <= _layoutObstacles.length; guard++) {
+      var hit = null;
+      for (var i = 0; i < _layoutObstacles.length; i++) {
+        var o = _layoutObstacles[i];
+        if (Math.abs(x - o.x) < (w + o.w) / 2 &&
+            Math.abs(y - o.y) < (h + o.h) / 2 + SIBLING_GAP) { hit = o; break; }
+      }
+      if (!hit) return y;
+      y = hit.y + hit.h / 2 + SIBLING_GAP + h / 2;
+    }
+    return y;
   }
 
   /*  Measure the rendered box width of an edge label using the same font
@@ -6817,6 +6858,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     /*  Re-measure every node now, so the size-aware spacing below uses
         current dimensions even if a node changed size since the last paint. */
     visRemeasureNodes();
+    _layoutObstacles = collectPinnedObstacles();
 
     var info = computeLevels();
     var dirSign = layoutDirection === "RL" ? -1 : 1;
@@ -6944,6 +6986,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       });
     }
 
+    _layoutObstacles = null;
     /*  Flush: if we were collecting targets (animate mode), hand them off
         to the animation harness now that the layout pass is complete. */
     if (_layoutTargets) {

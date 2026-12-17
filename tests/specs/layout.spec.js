@@ -378,3 +378,45 @@ test("auto layout is stable when the map has cycles and self loops (#87)", async
   for (let i = 0; i < 3; i++) await app.evaluate(() => window.__apme.autoLayout());
   expect(await pos()).toEqual(first);
 });
+
+test.describe("a node without a position never lands on a pinned node (#86)", () => {
+  /** Pairs of nodes whose boxes overlap. */
+  const overlaps = (app) => app.evaluate(() => {
+    const net = window.__apme.network;
+    const ids = window.__apme.nodes.getIds();
+    const box = Object.fromEntries(ids.map((id) => [id, net.getBoundingBox(id)]));
+    const out = [];
+    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
+      const a = box[ids[i]], b = box[ids[j]];
+      if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) out.push(ids[i] + "/" + ids[j]);
+    }
+    return out;
+  });
+  const pos = (app, id) => app.evaluate((i) => {
+    const p = window.__apme.network.getPositions([i])[i];
+    return [Math.round(p.x), Math.round(p.y)];
+  }, id);
+
+  test("a disconnected node from a file goes below the master, clear of a pinned node there", async ({ app }) => {
+    await loadMermaid(app, 'flowchart RL\n%% APM-DATA: {"v":1,"dir":"RL","master":"m","pos":{"m":[0,0],"a":[-400,0],"p":[0,150]}}\n  m(("Master"))\n  a["A"]\n  p["P"]\n  z["Z"]\n  m --- a\n');
+    expect(await overlaps(app)).toEqual([]);
+    expect(await pos(app, "p")).toEqual([0, 150]);
+    expect((await pos(app, "z"))[1]).toBeGreaterThan(150);
+  });
+
+  test("a child from a file without a position goes next to its parent, clear of a pinned sibling", async ({ app }) => {
+    await loadMermaid(app, 'flowchart RL\n%% APM-DATA: {"v":1,"dir":"RL","master":"m","pos":{"m":[0,0],"a":[-400,0],"s":[-800,0]}}\n  m(("Master"))\n  a["A"]\n  s["S"]\n  z["Z"]\n  m --- a\n  a --- s\n  a --- z\n');
+    expect(await overlaps(app)).toEqual([]);
+    expect(await pos(app, "s")).toEqual([-800, 0]);
+  });
+
+  test("Tab next to a node placed by hand puts the new node clear of it", async ({ app }) => {
+    await loadMermaid(app, 'flowchart RL\n%% APM-DATA: {"v":1,"dir":"RL","master":"m","pos":{"m":[0,0],"a":[-400,0],"s":[-760,0]}}\n  m(("Master"))\n  a["A"]\n  s["S"]\n  m --- a\n');
+    await app.evaluate(() => { window.__apme.network.selectNodes(["a"], false); document.activeElement && document.activeElement.blur(); });
+    await app.keyboard.press("Tab");
+    await typeLabel(app, "New");
+    expect(await app.evaluate(() => window.__apme.nodes.length)).toBe(4);
+    expect(await overlaps(app)).toEqual([]);
+    expect(await pos(app, "s")).toEqual([-760, 0]);
+  });
+});
