@@ -6744,6 +6744,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     setTimeout(function () {
       if (network) fitView({ animation: { duration: 220, easingFunction: "easeOutQuint" } });
     }, LAYOUT_ANIM_MS + 30);
+    /*  moveNode fires no DataSet event, so nothing else schedules the
+        draft (#72). The debounce outlasts the animation. */
+    scheduleAutosave();
     flashStatus("Auto layout");
   }
 
@@ -6756,6 +6759,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     unpinAllNodes();
     clearAllBends();
     autoLayout();
+    scheduleAutosave();   /* direction is module state, moveNode fires no event (#72) */
     setTimeout(function () { fitView({ animation: { duration: 240 } }); }, 30);
     flashStatus("Direction: " + (layoutDirection === "RL" ? "right-to-left (←)" : "left-to-right (→)"));
   }

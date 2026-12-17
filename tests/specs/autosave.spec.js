@@ -223,3 +223,52 @@ test("a fresh canvas stays clean after adding and deleting a node (#25)", async 
   expect(await app.evaluate(() => window.__apme.hasUnsavedChanges())).toBe(false);
   expect(await draft(app)).toBeNull();
 });
+
+test.describe("layout keys are autosaved (#72)", () => {
+  // No stored positions, so nothing is pinned and D / A only move nodes.
+  const DEEP = [
+    "flowchart RL",
+    '  m(("Master"))', '  c1["C1"]', '  c2["C2"]', '  g1["G1"]', '  g2["G2"]',
+    "  m --- c1", "  m --- c2", "  c1 --- g1", "  c1 --- g2",
+  ].join("\n");
+  const exported = (app) => app.evaluate(() => window.__apme.exportMermaid());
+
+  async function start(app) {
+    await loadMermaid(app, DEEP, "deep.md");
+    // Store the laid-out positions in the DataSet first: storing them is a
+    // DataSet change that would schedule a draft by itself.
+    await app.evaluate(() => {
+      window.__apme.network.storePositions();
+      window.__apme.markSaved();
+      window.__apme.flushAutosave();
+    });
+    expect(await draft(app)).toBeNull();
+    await app.locator("#network").focus();
+  }
+
+  test("D (flip direction)", async ({ app }) => {
+    await start(app);
+    await app.keyboard.press("d");
+    // Wait for the draft before exporting: exportMermaid() stores positions,
+    // which is itself a change that schedules a draft.
+    await expect.poll(() => draft(app), { timeout: 3000 }).not.toBeNull();
+    const d = await draft(app);
+    expect(d.mermaid).toContain('"dir":"LR"');
+    expect(d.mermaid).toBe(await exported(app));
+  });
+
+  test("A (auto layout)", async ({ app }) => {
+    await start(app);
+    // Put a node out of place without pinning it, so A has work to do.
+    await app.evaluate(() => {
+      window.__apme.network.moveNode("c1", 300, 900);
+      window.__apme.network.storePositions();
+      window.__apme.markSaved();
+      window.__apme.flushAutosave();
+    });
+    await app.keyboard.press("a");
+    // The draft is written after the animation: it matches the final map.
+    await expect.poll(() => draft(app), { timeout: 3000 }).not.toBeNull();
+    expect((await draft(app)).mermaid).toBe(await exported(app));
+  });
+});
