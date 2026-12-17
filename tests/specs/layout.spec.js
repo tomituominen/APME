@@ -321,3 +321,40 @@ test("one press of A reaches the final layout (#68)", async ({ app }) => {
   await app.evaluate(() => window.__apme.autoLayout());
   expect(await positions()).toEqual(once);
 });
+
+test.describe("the master stays put when the map has another root (#85)", () => {
+  const TWO_ROOTS = [
+    "flowchart RL",
+    '%% APM-DATA: {"v":1,"dir":"RL","master":"m","pos":{"m":[0,0],"a":[-400,0],"r":[0,300],"b":[-400,300]}}',
+    '  m(("Master"))', '  a["A"]', '  r["Other root"]', '  b["B"]',
+    "  m --- a", "  r --- b",
+  ].join("\n");
+  const pos = (app) => app.evaluate(() => {
+    const p = window.__apme.network.getPositions();
+    const out = {};
+    for (const id of Object.keys(p)) out[id] = [Math.round(p[id].x), Math.round(p[id].y)];
+    return out;
+  });
+
+  test("repeated layouts don't move it, and the other root sits below it", async ({ app }) => {
+    await loadMermaid(app, TWO_ROOTS);
+    await app.evaluate(() => { window.__apme.nodes.forEach((n) => window.__apme.nodes.update({ id: n.id, _pinned: false })); });
+    await app.evaluate(() => window.__apme.autoLayout());
+    const first = await pos(app);
+    expect(first.m).toEqual([0, 0]);
+    expect(first.r[1], "other root below the master").toBeGreaterThan(first.m[1] + 60);
+    for (let i = 0; i < 3; i++) await app.evaluate(() => window.__apme.autoLayout());
+    expect(await pos(app)).toEqual(first);
+  });
+
+  test("a pinned master isn't covered by the other root", async ({ app }) => {
+    await loadMermaid(app, TWO_ROOTS);
+    await app.evaluate(() => {
+      window.__apme.nodes.forEach((n) => window.__apme.nodes.update({ id: n.id, _pinned: n.id === "m" }));
+      window.__apme.autoLayout();
+    });
+    const p = await pos(app);
+    expect(p.m).toEqual([0, 0]);
+    expect(p.r[1]).toBeGreaterThan(60);
+  });
+});

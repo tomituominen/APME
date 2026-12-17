@@ -6847,14 +6847,19 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       var levelX = levelXs[l];
 
       if (l === 0) {
-        /*  Level 0: master first (visual anchor), then any other in-degree-0
-            roots distributed (height-aware) around the anchor.y. */
-        movable.sort(function (a, b) {
-          if (a._master && !b._master) return -1;
-          if (b._master && !a._master) return 1;
-          return orderKey(a.id) - orderKey(b.id);
-        });
-        layoutStack(movable.map(function (n) { return n.id; }), levelX, anchorY, null);
+        /*  Level 0: the master stays on its anchor and any other
+            in-degree-0 roots stack (height-aware) below it. Centring them
+            all on the anchor moved the master up by half the stack on every
+            run, since the next run anchors on where it ended up (#85); and
+            a pinned master would have had the stack placed over it. */
+        var others = movable.filter(function (n) { return !n._master; });
+        others.sort(function (a, b) { return orderKey(a.id) - orderKey(b.id); });
+        var rootTail = null;
+        if (master) {
+          if (!master._pinned) placeNode(master.id, levelX, anchorY);
+          rootTail = { center: anchorY, half: nodeHeightFor(master.id) / 2 };
+        }
+        layoutStack(others.map(function (n) { return n.id; }), levelX, anchorY, rootTail);
         continue;
       }
 
