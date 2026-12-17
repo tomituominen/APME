@@ -6621,8 +6621,11 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         try { ps = network.getPositions(pids); } catch (e) { ps = {}; }
         var sum = 0, cnt = 0;
         pids.forEach(function (pid) {
-          if (ps[pid] && typeof ps[pid].y === "number") {
-            sum += ps[pid].y;
+          /*  When animating, a parent placed earlier in this pass hasn't
+              moved yet: its target is where it will be (#68). */
+          var pp = (_layoutTargets && _layoutTargets[pid]) || ps[pid];
+          if (pp && typeof pp.y === "number") {
+            sum += pp.y;
             cnt++;
           }
         });

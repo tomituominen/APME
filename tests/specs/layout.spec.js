@@ -1,4 +1,4 @@
-const { test, expect, loadMermaid, typeLabel, nodeIdByLabel } = require("../helpers/app");
+const { test, expect, loadMermaid, nodePagePos, typeLabel, nodeIdByLabel } = require("../helpers/app");
 
 // Mixed label lengths and shapes across three levels, no stored positions,
 // so everything is placed by the auto-layout engine.
@@ -273,4 +273,40 @@ test.describe("the toolbar fits narrow screens (#40)", () => {
       expect(tops.size).toBeGreaterThan(0);
     });
   }
+});
+
+test("one press of A reaches the final layout (#68)", async ({ app }) => {
+  // Four levels, no stored positions. A animates; levels 2 and 3 used to be
+  // centred on where their parents were before the layout, so a second
+  // press moved them again.
+  const DEEP = [
+    "flowchart RL",
+    '  m(("Master"))',
+    '  c1["C1"]', '  c2["C2"]', '  g1["G1"]', '  g2["G2"]', '  g3["G3"]', '  h1["H1"]', '  h2["H2"]',
+    "  m --- c1", "  m --- c2", "  c1 --- g1", "  c1 --- g2", "  c2 --- g3", "  g1 --- h1", "  g1 --- h2",
+  ].join("\n");
+  await loadMermaid(app, DEEP);
+  const positions = () => app.evaluate(() => {
+    const p = window.__apme.network.getPositions();
+    const out = {};
+    for (const id of Object.keys(p).sort()) out[id] = [Math.round(p[id].x), Math.round(p[id].y)];
+    return out;
+  });
+  // Drag a level 1 node well away, as a user tidying up would.
+  const from = await nodePagePos(app, "c1");
+  await app.mouse.move(from.x, from.y);
+  await app.mouse.down();
+  await app.mouse.move(from.x + 40, from.y + 150, { steps: 8 });
+  await app.mouse.up();
+
+  await app.keyboard.press("a");
+  await app.waitForTimeout(800);   // the layout animation is 280 ms
+  const once = await positions();
+  await app.keyboard.press("a");
+  await app.waitForTimeout(800);
+  expect(await positions()).toEqual(once);
+
+  // ...and it is the instant layout's answer.
+  await app.evaluate(() => window.__apme.autoLayout());
+  expect(await positions()).toEqual(once);
 });
