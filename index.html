@@ -2964,7 +2964,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       gestureFactor: gestureFactor,
       dragging: false,
       pointerId: e.pointerId,
-      pointerTarget: e.target
+      pointerTarget: e.target,
+      /* How the line was, to put it back if the gesture is cancelled (#82). */
+      original: { _bend: ed._bend || null, color: ed.color != null ? ed.color : null, font: ed.font != null ? ed.font : null }
     };
 
     /*  Claim the pointer so the browser routes all subsequent move/up events
@@ -2977,12 +2979,38 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     window.addEventListener("mouseup", onEdgeBendMouseUp, true);
     window.addEventListener("pointermove", onEdgeBendMouseMove, true);
     window.addEventListener("pointerup", onEdgeBendMouseUp, true);
+    /*  A touch the browser takes over (pinch, scroll) ends with
+        pointercancel and no pointerup; leaving the window can lose the
+        mouseup. Either way the gesture must end, or later moves would bend
+        the line and undo would stop recording (#82). */
+    window.addEventListener("pointercancel", onEdgeBendCancel, true);
+    window.addEventListener("blur", onEdgeBendCancel);   /* not capture: only the window's own */
 
     flashStatus("Drag to bend the curve");
   }
 
+  /*  Another pointer's events belong to another gesture (a second finger,
+      a mouse hovering by). Mouse events carry no pointerId and pass. */
+  function otherPointer(e) {
+    return edgeBend && edgeBend.pointerId != null && e.pointerId != null &&
+      e.pointerId !== edgeBend.pointerId;
+  }
+
+  /*  The gesture was cancelled: put the line back as it was and end it. */
+  function onEdgeBendCancel(e) {
+    if (!edgeBend || otherPointer(e)) return;
+    if (e.type === "blur" && e.target !== window) return;   /* an element losing focus */
+    var id = edgeBend.edgeId, original = edgeBend.original, moved = edgeBend.dragging;
+    cleanupEdgeBend();
+    if (moved && edges.get(id)) {
+      edges.update({ id: id, _bend: original._bend, color: original.color, font: original.font });
+      if (network) network.redraw();
+    }
+    clearStatus();
+  }
+
   function onEdgeBendMouseMove(e) {
-    if (!edgeBend) return;
+    if (!edgeBend || otherPointer(e)) return;
     var ddx = e.clientX - edgeBend.startClient.x;
     var ddy = e.clientY - edgeBend.startClient.y;
     var moved = Math.sqrt(ddx * ddx + ddy * ddy);
@@ -3032,6 +3060,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     window.removeEventListener("mouseup", onEdgeBendMouseUp, true);
     window.removeEventListener("pointermove", onEdgeBendMouseMove, true);
     window.removeEventListener("pointerup", onEdgeBendMouseUp, true);
+    window.removeEventListener("pointercancel", onEdgeBendCancel, true);
+    window.removeEventListener("blur", onEdgeBendCancel);
     if (edgeBend && edgeBend.pointerId != null && edgeBend.pointerTarget
         && edgeBend.pointerTarget.releasePointerCapture) {
       try { edgeBend.pointerTarget.releasePointerCapture(edgeBend.pointerId); } catch (err) {}
@@ -3042,7 +3072,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   }
 
   function onEdgeBendMouseUp(e) {
-    if (!edgeBend) return;
+    if (!edgeBend || otherPointer(e)) return;
     var wasDragging = edgeBend.dragging;
     var edgeId = edgeBend.edgeId;
     cleanupEdgeBend();

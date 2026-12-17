@@ -63,3 +63,78 @@ test("double-clicking an edge toggles it solid", async ({ app }) => {
 
   expect(await edgeDotted(app, "m", "a")).toBe(false);
 });
+
+test.describe("a cancelled bend gesture ends cleanly (#82)", () => {
+  const MAP = 'flowchart RL\n%% APM-DATA: {"v":1,"dir":"RL","master":"m","pos":{"m":[0,0],"a":[-450,0]}}\n  m(("M"))\n  a["A"]\n  m --- a\n';
+
+  /** Fire pointer events at the canvas from inside the page, the way a
+      touch screen would; returns the line's midpoint in page coordinates. */
+  async function setup(app) {
+    await loadMermaid(app, MAP);
+    const p = await nodePagePos(app, "m"), q = await nodePagePos(app, "a");
+    await app.evaluate(() => {
+      window.__fire = (target, type, x, y, id, kind, buttons) => target.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: id, pointerType: kind,
+        isPrimary: true, button: type === "pointermove" ? -1 : 0, buttons,
+      }));
+      window.__canvas = document.querySelector("#network canvas");
+    });
+    return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+  }
+  const bend = (app) => app.evaluate(() => window.__apme.edges.get()[0]._bend || null);
+
+  test("a touch the browser cancels puts the line back and ends the gesture", async ({ app }) => {
+    const mid = await setup(app);
+    await app.evaluate((m) => {
+      __fire(__canvas, "pointerdown", m.x, m.y, 7, "touch", 1);
+      __fire(window, "pointermove", m.x, m.y + 80, 7, "touch", 1);
+    }, mid);
+    expect(await bend(app), "the touch bent the line").not.toBeNull();
+    await app.evaluate((m) => __fire(window, "pointercancel", m.x, m.y + 80, 7, "touch", 0), mid);
+    expect(await bend(app), "back to straight").toBeNull();
+
+    // A mouse hovering by later bends nothing...
+    await app.evaluate((m) => __fire(window, "pointermove", m.x + 10, m.y + 120, 1, "mouse", 0), mid);
+    expect(await bend(app)).toBeNull();
+    // ...and edits are recorded for undo again.
+    await app.evaluate(() => window.__apme.nodes.update({ id: "a", label: "EDITED" }));
+    await app.keyboard.press("ControlOrMeta+z");
+    expect(await app.evaluate(() => window.__apme.nodes.get("a").label)).toBe("A");
+  });
+
+  test("another pointer's moves don't bend the line", async ({ app }) => {
+    const mid = await setup(app);
+    await app.evaluate((m) => {
+      __fire(__canvas, "pointerdown", m.x, m.y, 7, "touch", 1);
+      __fire(window, "pointermove", m.x, m.y + 80, 8, "touch", 1);   // a second finger
+    }, mid);
+    expect(await bend(app)).toBeNull();
+    await app.evaluate((m) => __fire(window, "pointerup", m.x, m.y, 7, "touch", 0), mid);
+  });
+
+  test("an element losing focus mid-drag doesn't end it", async ({ app }) => {
+    const mid = await setup(app);
+    await app.locator("#btn-save").focus();
+    await app.mouse.move(mid.x, mid.y);
+    await app.mouse.down();
+    await app.mouse.move(mid.x, mid.y - 40, { steps: 4 });
+    // Only the window's own blur ends the gesture, not a button's.
+    await app.evaluate(() => document.getElementById("btn-save").blur());
+    await app.mouse.move(mid.x, mid.y - 80, { steps: 4 });
+    await app.mouse.up();
+    expect(await bend(app)).not.toBeNull();
+  });
+
+  test("leaving the window mid-drag puts the line back", async ({ app }) => {
+    const mid = await setup(app);
+    await app.mouse.move(mid.x, mid.y);
+    await app.mouse.down();
+    await app.mouse.move(mid.x, mid.y - 80, { steps: 6 });
+    expect(await bend(app)).not.toBeNull();
+    await app.evaluate(() => window.dispatchEvent(new Event("blur")));
+    expect(await bend(app)).toBeNull();
+    await app.mouse.move(mid.x, mid.y - 140, { steps: 4 });
+    expect(await bend(app), "later moves bend nothing").toBeNull();
+    await app.mouse.up();
+  });
+});
