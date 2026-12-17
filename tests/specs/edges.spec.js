@@ -173,3 +173,21 @@ test.describe("a straight line beside its bent twin is the one grabbed (#93)", (
     await expect.poll(() => app.evaluate(() => window.__apme.hoverEdge())).toBe(straight);
   });
 });
+
+test("a self-loop label sits on the loop, not over the node's text (#94)", async ({ app }) => {
+  await loadMermaid(app, 'flowchart RL\n%% APM-DATA: {"v":1,"dir":"RL","master":"m","pos":{"m":[0,0],"a":[-500,0]}}\n  m(("Root"))\n  a["A node"]\n  m --- a\n  a ---|"loop"| a\n');
+  await app.waitForTimeout(150);
+  const r = await app.evaluate(() => {
+    const A = window.__apme;
+    const loop = A.edges.get().find((e) => e.from === e.to);
+    const p = A.edgeLabelAnchor(loop.id);
+    const bb = A.network.getBoundingBox("a");
+    return { p, bb };
+  });
+  // A one-line label box (about 35 px tall) centred there clears the node.
+  const inside = r.p.x > r.bb.left && r.p.x < r.bb.right && r.p.y + 17 > r.bb.top && r.p.y - 17 < r.bb.bottom;
+  expect(inside, `label anchor ${JSON.stringify(r.p)} overlaps node box ${JSON.stringify(r.bb)}`).toBe(false);
+  // ...and near the node, where vis draws the loop (radius 30 on the border).
+  const cx = (r.bb.left + r.bb.right) / 2, cy = (r.bb.top + r.bb.bottom) / 2;
+  expect(Math.hypot(r.p.x - cx, r.p.y - cy)).toBeLessThan(Math.max(r.bb.right - r.bb.left, r.bb.bottom - r.bb.top) / 2 + 80);
+});

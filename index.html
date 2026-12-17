@@ -3673,6 +3673,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       for any non-trivial bend; keep the original formula for those. */
   function edgeLabelAnchor(e) {
     if (!e) return null;
+    if (e.from === e.to) return selfLoopLabelAnchor(e);
     var ep = endpointPositions(e);
     if (!ep) return null;
     if (e._bend) {
@@ -3699,6 +3700,29 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     }
     var t = (tA + tB) / 2;
     return { x: ep.A.x + t * dx, y: ep.A.y + t * dy };
+  }
+
+  /*  A self loop's chord has no length, so the formula above would put its
+      label on the node's centre, over the node's text (#94). Put it at the
+      far side of the loop vis-network draws (a circle on the node's
+      border), just beyond the loop's apex; if vis can't say where that
+      is, just above the node. */
+  function selfLoopLabelAnchor(e) {
+    var n = null, c = null;
+    try {
+      n = network.getPositions([e.from])[e.from];
+      var ve = network.body.edges[e.id];
+      c = ve && ve.edgeType && ve.edgeType._getCircleData();
+    } catch (err) {}
+    if (!n) return null;
+    if (c && isFinite(c[0]) && isFinite(c[1]) && isFinite(c[2])) {
+      var dx = c[0] - n.x, dy = c[1] - n.y, L = Math.hypot(dx, dy);
+      /* + about half a one-line label box, so the box sits beyond the apex. */
+      var out = c[2] + 18;
+      if (L > 1e-6) return { x: c[0] + dx / L * out, y: c[1] + dy / L * out };
+    }
+    var bb = nodeBBox(e.from);
+    return { x: n.x, y: (bb ? bb.top : n.y) - 30 };
   }
 
   /*  Paint every edge label in afterDrawing so the renderer and the
