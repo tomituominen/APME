@@ -574,3 +574,23 @@ test.describe("shortcuts work on non-Latin keyboard layouts (#91)", () => {
     expect(await nodeCount(app)).toBe(3);
   });
 });
+
+test("the first Enter on Export opens it after a press dragged off the button (#90)", async ({ app }) => {
+  await setup(app);
+  const panel = app.locator("#export-panel");
+  const btn = app.locator("#btn-export");
+  await btn.click();
+  await expect(panel).toBeVisible();
+  const b = await btn.boundingBox();
+  await app.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await app.mouse.down();
+  await app.mouse.move(b.x + b.width / 2, b.y + 300);
+  await app.mouse.up();
+  await expect(panel).toBeHidden();
+  await btn.focus();
+  await app.keyboard.press("Enter");
+  await expect(panel).toBeVisible();
+  // A second mouse click on the button still closes it.
+  await btn.click();
+  await expect(panel).toBeHidden();
+});

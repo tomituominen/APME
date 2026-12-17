@@ -7023,8 +7023,13 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     exportBtn.addEventListener("mousedown", function () {
       _exportPanelWasOpen = !!exportPanel && !exportPanel.classList.contains("hidden");
     });
-    exportBtn.addEventListener("click", function () {
-      if (_exportPanelWasOpen) { _exportPanelWasOpen = false; hideExportPanel(); return; }
+    exportBtn.addEventListener("click", function (ev) {
+      /*  Only a mouse click goes with that mousedown. A press dragged off
+          the button fires no click, so the flag can be stale by the next
+          keyboard activation (detail 0), which opens the panel (#90). */
+      var wasOpen = ev.detail !== 0 && _exportPanelWasOpen;
+      _exportPanelWasOpen = false;
+      if (wasOpen) { hideExportPanel(); return; }
       showExportPanel();
     });
     document.getElementById("file-input").addEventListener("change", onFileChosen);
