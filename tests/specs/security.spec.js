@@ -170,8 +170,10 @@ test.describe("saved files keep their data intact", () => {
       return {
         drawn: A.network.body.nodeIndices.length,
         edges: A.edges.length,
-        nodes: A.nodes.map((n) => [n.label, pos[n.id] ? Math.round(pos[n.id].x) : null,
-                                   pos[n.id] ? Math.round(pos[n.id].y) : null, n._note || null]),
+        // "+ 0" turns -0 into 0: a coordinate a hair below zero rounds to
+        // -0, while the saved file (JSON) writes it as 0.
+        nodes: A.nodes.map((n) => [n.label, pos[n.id] ? Math.round(pos[n.id].x) + 0 : null,
+                                   pos[n.id] ? Math.round(pos[n.id].y) + 0 : null, n._note || null]),
       };
     });
 
