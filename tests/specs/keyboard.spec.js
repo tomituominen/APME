@@ -408,3 +408,44 @@ test.describe("the arrow-key trail is dropped when the selection changes otherwi
     expect(await selected(app)).toBe("b");
   });
 });
+
+test.describe("Delete after New or Open, and for lines", () => {
+  const ONE = 'flowchart RL\n  m(("M"))\n  a["Alpha"]\n  b["Bravo"]\n  c["Charlie"]\n  m --- a\n  m --- b\n  m --- c\n';
+  const selNodes = (app) => app.evaluate(() => window.__apme.network.getSelectedNodes());
+  const click = async (app, id) => { const p = await nodePagePos(app, id); await app.mouse.click(p.x, p.y); };
+
+  test("Delete doesn't select a node from the previously open map (#69)", async ({ app }) => {
+    await loadMermaid(app, ONE, "one.md");
+    await click(app, "a");
+    await click(app, "b");
+    // Another map that reuses the ids, as n1, n2... maps do.
+    await loadMermaid(app, ONE.replace("Alpha", "Ann").replace("Bravo", "Bob").replace("Charlie", "Cid"), "two.md");
+    expect(await selNodes(app), "nothing selected after the load").toEqual([]);
+    await click(app, "c");
+    await app.keyboard.press("Delete");
+    expect(await nodeCount(app)).toBe(3);
+    expect(await selNodes(app)).toEqual([]);
+  });
+
+  test("deleting a line keeps the view and selects nothing (#71)", async ({ app }) => {
+    await loadMermaid(app, ONE, "one.md");
+    await click(app, "a");
+    const eid = await app.evaluate(() => window.__apme.edges.get().find((e) => e.to === "c").id);
+    const mid = await app.evaluate((id) => {
+      const net = window.__apme.network;
+      const d = net.canvasToDOM(net.body.edges[id].edgeType.getPoint(0.5));
+      const r = document.getElementById("network").getBoundingClientRect();
+      return { x: r.left + d.x, y: r.top + d.y };
+    }, eid);
+    await app.mouse.click(mid.x, mid.y);
+    expect(await app.evaluate(() => window.__apme.network.getSelectedEdges())).toEqual([eid]);
+    const view = await app.evaluate(() => window.__apme.network.getViewPosition());
+    await trackPrevented(app);
+    await app.keyboard.press("Delete");
+    expect(await prevented(app, "Delete")).toBe(true);
+    await app.waitForTimeout(300);   // a focus animation would be 180 ms
+    expect(await edgeCount(app)).toBe(2);
+    expect(await selNodes(app)).toEqual([]);
+    expect(await app.evaluate(() => window.__apme.network.getViewPosition())).toEqual(view);
+  });
+});

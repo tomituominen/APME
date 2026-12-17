@@ -5080,6 +5080,11 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     edges.clear();
     _navTrail.length = 0;
     _connectTrail.length = 0;
+    /*  The selection history belongs to the old map; ids repeat across
+        maps, so Delete could hand focus to a node never selected here (#69). */
+    currentSelectedNode = null;
+    prevSelectedNode = null;
+    try { network.unselectAll(); } catch (e) {}   /* vis keeps selected ids across a clear */
     nextNodeId = 1;
     fileHandle = null;   /* a new graph isn't tied to the previously-open file */
     updateEmptyHint();
@@ -6243,9 +6248,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
           one(s) being deleted. The selection-history tracker keeps
           prevSelectedNode up to date for us. Reject any focus target
           that's about to be removed in the cascade. */
-      var focusTarget = (prevSelectedNode && nodes.get(prevSelectedNode))
+      var focusTarget = (selDel.nodes.length > 0 && prevSelectedNode && nodes.get(prevSelectedNode))
         ? prevSelectedNode
-        : null;
+        : null;   /* deleting only lines leaves the view alone (#71) */
       if (focusTarget && cascadeSet[focusTarget]) focusTarget = null;
 
       /* Remove user-selected edges first. */
