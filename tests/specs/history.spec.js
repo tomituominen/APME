@@ -466,7 +466,7 @@ test.describe("a cancelled new node on an unpinned map moves nothing (#70)", () 
   const positions = (page) => page.evaluate(() => {
     const p = window.__apme.network.getPositions();
     const out = {};
-    for (const id of Object.keys(p).sort()) out[id] = [Math.round(p[id].x), Math.round(p[id].y)];
+    for (const id of Object.keys(p).sort()) out[id] = [Math.round(p[id].x) + 0, Math.round(p[id].y) + 0];
     return out;
   });
 

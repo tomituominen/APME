@@ -352,12 +352,14 @@ test.describe("a save only removes drafts of tabs that closed (#95)", () => {
     await b.close();
   });
 
-  test("a closed tab marks its draft, and a save then removes it", async ({ app, context }) => {
+  test("a tab that unloads marks its draft, and a save then removes it", async ({ app, context }) => {
     const a = await newTab(context);
     await makeDirtyDraft(a, "CLOSED");
-    await a.close({ runBeforeUnload: true });   // a real close: unload events run
-    await app.waitForTimeout(200);
-    expect(await labels(app)).toEqual(["CLOSED (closed)"]);
+    // A reload unloads the page as closing it does (pagehide, not persisted);
+    // the test browsers don't all run unload events on page.close().
+    await reload(a);
+    await expect.poll(() => labels(app)).toEqual(["CLOSED (closed)"]);
+    await a.close();
     await makeDirtyDraft(app, "SAVED");
     await saveIn(app, "draft.md");
     expect(await labels(app)).toEqual([]);

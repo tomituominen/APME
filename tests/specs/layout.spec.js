@@ -286,10 +286,11 @@ test("one press of A reaches the final layout (#68)", async ({ app }) => {
     "  m --- c1", "  m --- c2", "  c1 --- g1", "  c1 --- g2", "  c2 --- g3", "  g1 --- h1", "  g1 --- h2",
   ].join("\n");
   await loadMermaid(app, DEEP);
+  // "+ 0" below turns -0 into 0: a coordinate a hair below zero rounds to -0.
   const positions = () => app.evaluate(() => {
     const p = window.__apme.network.getPositions();
     const out = {};
-    for (const id of Object.keys(p).sort()) out[id] = [Math.round(p[id].x), Math.round(p[id].y)];
+    for (const id of Object.keys(p).sort()) out[id] = [Math.round(p[id].x) + 0, Math.round(p[id].y) + 0];
     return out;
   });
   // Drag a level 1 node well away, as a user tidying up would.
@@ -332,7 +333,7 @@ test.describe("the master stays put when the map has another root (#85)", () => 
   const pos = (app) => app.evaluate(() => {
     const p = window.__apme.network.getPositions();
     const out = {};
-    for (const id of Object.keys(p)) out[id] = [Math.round(p[id].x), Math.round(p[id].y)];
+    for (const id of Object.keys(p)) out[id] = [Math.round(p[id].x) + 0, Math.round(p[id].y) + 0];
     return out;
   });
 
@@ -370,7 +371,7 @@ test("auto layout is stable when the map has cycles and self loops (#87)", async
   const pos = () => app.evaluate(() => {
     const p = window.__apme.network.getPositions();
     const out = {};
-    for (const id of Object.keys(p).sort()) out[id] = [Math.round(p[id].x), Math.round(p[id].y)];
+    for (const id of Object.keys(p).sort()) out[id] = [Math.round(p[id].x) + 0, Math.round(p[id].y) + 0];
     return out;
   });
   await app.evaluate(() => window.__apme.autoLayout());
@@ -394,7 +395,7 @@ test.describe("a node without a position never lands on a pinned node (#86)", ()
   });
   const pos = (app, id) => app.evaluate((i) => {
     const p = window.__apme.network.getPositions([i])[i];
-    return [Math.round(p.x), Math.round(p.y)];
+    return [Math.round(p.x) + 0, Math.round(p.y) + 0];
   }, id);
 
   test("a disconnected node from a file goes below the master, clear of a pinned node there", async ({ app }) => {
