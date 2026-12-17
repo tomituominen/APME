@@ -4519,16 +4519,26 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   }
 
   /*  Greedy word wrap to maxW; keeps the text's own line breaks and splits
-      words wider than a line. Width is only ever measured on a short prefix,
-      so a huge unbroken word stays cheap. */
+      words wider than a line. Width is only ever measured on a prefix (400
+      characters, doubled only as far as needed), so a huge unbroken word
+      stays cheap. */
   function wrapText(ctx, text, maxW) {
     var out = [];
     String(text).split(/\r?\n/).forEach(function (para) {
       var line = "";
       para.split(/\s+/).forEach(function (word) {
         if (!word) return;
-        while (word.length > 1 && ctx.measureText(word.slice(0, 400)).width > maxW) {
-          var lo = 1, hi = Math.min(word.length, 400);
+        while (word.length > 1) {
+          /*  Measure a prefix only as long as needed: double it from 400
+              until it doesn't fit or is the whole word. A fixed 400 let a
+              longer word through whole when 400 characters fit on a wide
+              map, and the line ran off the image (#88). */
+          var cap = Math.min(word.length, 400);
+          while (cap < word.length && ctx.measureText(word.slice(0, cap)).width <= maxW) {
+            cap = Math.min(word.length, cap * 2);
+          }
+          if (ctx.measureText(word.slice(0, cap)).width <= maxW) break;   /* it all fits */
+          var lo = 1, hi = cap;
           while (lo < hi) {
             var mid = Math.ceil((lo + hi) / 2);
             if (ctx.measureText(word.slice(0, mid)).width <= maxW) lo = mid; else hi = mid - 1;

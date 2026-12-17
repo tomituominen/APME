@@ -309,3 +309,23 @@ test("the same map exports to the same image at pixel ratios 1 and 2 (#62)", asy
   await ctx.close();
   expect(diff.n, `channel values that differ (largest difference ${diff.worst})`).toBeLessThan(1000);
 });
+
+test("a long unbroken word in a note wraps on a wide map (#88)", async ({ app }) => {
+  await loadMermaid(app, 'flowchart RL\n  m(("Master"))\n  a["A"]\n  m --- a\n');
+  // Over 4400 units wide, so 400 characters fit on one legend line.
+  const edgeInk = (note) => app.evaluate(async ({ note, bg }) => {
+    const A = window.__apme;
+    A.nodes.update({ id: "a", _note: note, title: note });
+    A.network.moveNode("a", 6000, 0);
+    await new Promise((r) => setTimeout(r, 100));
+    const c = A.renderExportImage("dark");
+    const col = c.getContext("2d").getImageData(c.width - 2, 0, 2, c.height).data;
+    let ink = 0;
+    for (let i = 0; i < col.length; i += 4) {
+      if (Math.abs(col[i] - bg[0]) + Math.abs(col[i + 1] - bg[1]) + Math.abs(col[i + 2] - bg[2]) > 30) ink++;
+    }
+    return ink;
+  }, { note, bg: BG.dark });
+  expect(await edgeInk("word ".repeat(300)), "spaced words, for comparison").toBe(0);
+  expect(await edgeInk("x".repeat(1500)), "one 1500 character word").toBe(0);
+});
