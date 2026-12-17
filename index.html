@@ -5425,6 +5425,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     if (supportsFSA()) {
       (function () {
         var handle = saveAs ? null : fileHandle;
+        var target = null;   /* the file being written, for the error message */
         Promise.resolve()
           .then(function () { return handle ? ensureWritable(handle) : true; })
           .then(function (ok) {
@@ -5433,9 +5434,16 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
             return window.showSaveFilePicker({
               suggestedName: normaliseSaveName(lastFilename),
               types: FSA_FILE_TYPES
+            }).catch(function (err) {
+              /*  Only a failing picker means the API isn't usable here
+                  (file://, no user activation...); mark it for the
+                  fallback below. Errors after it are real failures (#75). */
+              if (err && err.name === "AbortError") throw err;
+              throw { pickerUnusable: err };
             });
           })
           .then(function (h) {
+            target = h;
             return h.createWritable().then(function (w) {
               return w.write(md).then(function () { return w.close(); });
             }).then(function () { return h; });
@@ -5449,9 +5457,17 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
           })
           .catch(function (err) {
             if (err && err.name === "AbortError") { flashStatus("Save cancelled."); return; }
-            /* API not usable here (e.g. file://) → fall back to a download. */
-            fileHandle = null;
-            downloadMermaidFallback(md);
+            if (err && err.pickerUnusable) {
+              /* API not usable here (e.g. file://) → fall back to a download. */
+              fileHandle = null;
+              downloadMermaidFallback(md);
+              return;
+            }
+            /*  Writing the chosen file failed (permission, disk full, file
+                gone). Say so; the map stays unsaved and keeps its file. */
+            window.alert("Couldn't save " + (target && target.name ? target.name : "the file") + ":\n\n" +
+              (err && err.message ? err.message : err) +
+              "\n\nYour map is not saved. Try again, or use Save As (Shift+Cmd/Ctrl+S) to pick another file.");
           });
       })();
       return;
@@ -5482,10 +5498,12 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     if (hasUnsavedChanges() &&
         !window.confirm("Discard your unsaved changes and open another file?")) return;
     if (supportsFSA()) {
+      var picked = null;
       window.showOpenFilePicker({ multiple: false, types: FSA_FILE_TYPES })
         .then(function (handles) {
           var h = handles && handles[0];
           if (!h) return;
+          picked = h;
           return h.getFile().then(function (file) {
             return file.text().then(function (text) {
               /*  A loaded file clears the graph (and the old handle), so
@@ -5498,6 +5516,14 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         })
         .catch(function (err) {
           if (err && err.name === "AbortError") return;   /* user cancelled */
+          if (picked) {
+            /*  The picker worked but reading the file failed (moved,
+                deleted, unreadable): say so rather than open a second
+                chooser (#75). */
+            window.alert("Couldn't open " + (picked.name || "the file") + ":\n\n" +
+              (err && err.message ? err.message : err));
+            return;
+          }
           /* API not usable here → fall back to the file input. */
           var input = document.getElementById("file-input");
           if (input) input.click();

@@ -99,3 +99,82 @@ test("after New, Save suggests the default name, not the old file's (#74)", asyn
   await expect.poll(() => dialogs.length).toBe(2);
   expect(dialogs[1]).toEqual(["prompt", "attack-path.md"]);
 });
+
+test.describe("Open and Save report real errors instead of falling back (#75)", () => {
+  // A fake File System Access API: `opts.read` / `opts.write` make reading
+  // or writing the picked file fail; `opts.picker` makes the pickers fail.
+  function fakeFS(page, opts) {
+    return page.evaluate(([sample, opts]) => {
+      // Read at call time, so a handle picked earlier follows later settings.
+      window.__fail = opts;
+      if (window.__calls) return;
+      window.__calls = [];
+      const o = new Proxy({}, { get: (_, k) => window.__fail[k] });
+      const fail = (name) => { const e = new Error(name + " (test)"); e.name = name; return e; };
+      const handle = (name) => ({
+        name,
+        getFile: async () => { if (o.read) throw fail(o.read); return new File([sample], name); },
+        queryPermission: async () => "granted",
+        requestPermission: async () => "granted",
+        createWritable: async () => {
+          window.__calls.push("write " + name);
+          if (o.write) throw fail(o.write);
+          return { write: async () => {}, close: async () => {} };
+        },
+      });
+      window.showOpenFilePicker = async () => { if (o.picker) throw fail(o.picker); return [handle("map.md")]; };
+      window.showSaveFilePicker = async () => { if (o.picker) throw fail(o.picker); return handle("picked.md"); };
+    }, [SAMPLE, opts]);
+  }
+
+  test("a file that can't be read is reported, with no second chooser", async ({ app }) => {
+    await fakeFS(app, { read: "NotFoundError" });
+    const alerts = [];
+    onDialog(app, (d) => { alerts.push(d.message()); return d.dismiss(); });
+    let chooser = false;
+    app.on("filechooser", () => { chooser = true; });
+    await app.locator("#btn-open").click();
+    await expect.poll(() => alerts.length).toBe(1);
+    expect(alerts[0]).toContain("Couldn't open map.md");
+    await app.waitForTimeout(300);
+    expect(chooser).toBe(false);
+  });
+
+  test("a failed write is reported, the map stays unsaved and keeps its file", async ({ app }) => {
+    await fakeFS(app, {});
+    await app.locator("#btn-open").click();
+    await expect.poll(() => app.evaluate(() => window.__apme.nodes.length)).toBe(6);
+    await app.evaluate(() => window.__apme.nodes.update({ id: "n5", label: "EDITED" }));
+    await fakeFS(app, { write: "NotAllowedError" });
+    const dialogs = [];
+    onDialog(app, (d) => { dialogs.push([d.type(), d.message()]); return d.dismiss(); });
+
+    await app.locator("#btn-save").click();
+    await expect.poll(() => dialogs.length).toBe(1);
+    expect(dialogs[0][0]).toBe("alert");
+    expect(dialogs[0][1]).toContain("Couldn't save map.md");
+    expect(await app.evaluate(() => window.__apme.hasUnsavedChanges())).toBe(true);
+
+    // Save again goes to the same file, not to a filename prompt.
+    await app.locator("#btn-save").click();
+    await expect.poll(() => dialogs.length).toBe(2);
+    expect(dialogs.map((d) => d[0])).toEqual(["alert", "alert"]);
+    expect(await app.evaluate(() => window.__calls)).toEqual(["write map.md", "write map.md"]);
+  });
+
+  test("a picker that can't be used still falls back", async ({ app }) => {
+    await loadMermaid(app, SAMPLE, "map.md");
+    await fakeFS(app, { picker: "SecurityError" });
+    const dialogs = [];
+    onDialog(app, (d) => { dialogs.push(d.type()); return d.dismiss(); });
+    await app.locator("#btn-save").click();
+    await expect.poll(() => dialogs).toEqual(["prompt"]);
+
+    await app.evaluate(() => window.__apme.markSaved());
+    const [chooser] = await Promise.all([
+      app.waitForEvent("filechooser"),
+      app.locator("#btn-open").click(),
+    ]);
+    expect(chooser).toBeTruthy();
+  });
+});
