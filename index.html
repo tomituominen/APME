@@ -6882,7 +6882,14 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
           symmetrically around that y instead of stacking. */
       var prefY = Object.create(null);
       movable.forEach(function (n) {
-        var pids = info.parents[n.id] || [];
+        /*  Only parents on earlier levels, which this pass has placed. A
+            parent on this level or a later one (a back edge in a cycle, or
+            a self loop) is still where the last layout put it, so using it
+            made every run shift these nodes again (#87). BFS levels give
+            every node above level 0 at least one such parent. */
+        var pids = (info.parents[n.id] || []).filter(function (pid) {
+          return info.levels[pid] != null && info.levels[pid] < l;
+        });
         var ps;
         try { ps = network.getPositions(pids); } catch (e) { ps = {}; }
         var sum = 0, cnt = 0;

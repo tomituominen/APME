@@ -358,3 +358,23 @@ test.describe("the master stays put when the map has another root (#85)", () => 
     expect(p.r[1]).toBeGreaterThan(60);
   });
 });
+
+test("auto layout is stable when the map has cycles and self loops (#87)", async ({ app }) => {
+  const CYCLES = [
+    "flowchart RL",
+    '  m(("Master"))', '  a["A"]', '  b["B"]', '  c["C"]', '  d["D"]', '  e["E"]',
+    "  m --- a", "  m --- c", "  a --- b", "  b --- a", "  a --- a",
+    "  c --- d", "  d --- e", "  e --- c", "  b --- d",
+  ].join("\n");
+  await loadMermaid(app, CYCLES);
+  const pos = () => app.evaluate(() => {
+    const p = window.__apme.network.getPositions();
+    const out = {};
+    for (const id of Object.keys(p).sort()) out[id] = [Math.round(p[id].x), Math.round(p[id].y)];
+    return out;
+  });
+  await app.evaluate(() => window.__apme.autoLayout());
+  const first = await pos();
+  for (let i = 0; i < 3; i++) await app.evaluate(() => window.__apme.autoLayout());
+  expect(await pos()).toEqual(first);
+});
