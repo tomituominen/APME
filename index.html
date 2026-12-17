@@ -2860,6 +2860,20 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     return min;
   }
 
+  /*  vis-network still hit-tests a bent edge on its old straight path. When
+      that path is also where a straight edge between the same two nodes is
+      drawn, the straight one is what the user sees and means: return its
+      id, or null if `id` isn't bent or has no such twin (#93). */
+  function straightTwinOf(id) {
+    var e = edges.get(id);
+    if (!e || !e._bend) return null;
+    var twin = edges.get({ filter: function (x) {
+      return x.id !== e.id && !x._bend &&
+        ((x.from === e.from && x.to === e.to) || (x.from === e.to && x.to === e.from));
+    } })[0];
+    return twin ? twin.id : null;
+  }
+
   /*  Edge-finder that also catches bent edges (whose visible curve doesn't
       lie on vis-network's straight-line geometry). Returns the edge id or null. */
   function findEdgeAt(domPt, canvasPt) {
@@ -2867,7 +2881,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     /* First try vis-network's built-in (works for straight edges). */
     var id = null;
     try { id = network.getEdgeAt(domPt); } catch (e) {}
-    if (id != null) return id;
+    if (id != null) return straightTwinOf(id) || id;
 
     /* Custom pass for bent edges: generous threshold (~30 DOM px at scale 1)
        so the curve is easy to grab. 60 samples keeps it from missing
@@ -2904,7 +2918,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     if (id != null) {
       var e0 = edges.get(id);
       if (e0 && !e0._bend) return id;   /* straight edge; vis's hit is correct */
-      /* bent edge matched on its straight path → ignore; test the curve below */
+      /*  A bent edge matched on its straight path: what's drawn there is a
+          straight twin, if it has one (#93); else test the curves below. */
+      var twin = straightTwinOf(id);
+      if (twin) return twin;
     }
     var scale = 1;
     try { scale = network.getScale() || 1; } catch (e) {}

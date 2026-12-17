@@ -138,3 +138,38 @@ test.describe("a cancelled bend gesture ends cleanly (#82)", () => {
     await app.mouse.up();
   });
 });
+
+test.describe("a straight line beside its bent twin is the one grabbed (#93)", () => {
+  // Two lines between the same nodes; the FIRST is bent, so vis-network
+  // hit-tests it on the straight path where its twin is drawn.
+  const TWINS = 'flowchart RL\n%% APM-DATA: {"v":1,"dir":"RL","master":"m","pos":{"m":[0,0],"a":[-500,0]},"bends":{"m|a":[0.5,0.4]}}\n  m(("Root"))\n  a["A"]\n  m --- a\n  m --- a\n';
+  const bends = (app) => app.evaluate(() => window.__apme.edges.get().map((e) => (e._bend ? e._bend.v.toFixed(2) : "straight")));
+  async function midpoint(app) {
+    const p1 = await nodePagePos(app, "m"), p2 = await nodePagePos(app, "a");
+    return { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+  }
+
+  test("dragging it bends it, not the twin", async ({ app }) => {
+    await loadMermaid(app, TWINS);
+    await app.waitForTimeout(150);
+    expect(await bends(app)).toEqual(["0.40", "straight"]);
+    const mid = await midpoint(app);
+    await app.mouse.move(mid.x, mid.y);
+    await app.mouse.down();
+    await app.mouse.move(mid.x, mid.y + 60, { steps: 5 });
+    await app.mouse.up();
+    const after = await bends(app);
+    expect(after[0], "the bent twin is untouched").toBe("0.40");
+    expect(after[1], "the straight line is now bent").not.toBe("straight");
+  });
+
+  test("hovering it highlights it", async ({ app }) => {
+    await loadMermaid(app, TWINS);
+    await app.waitForTimeout(150);
+    const mid = await midpoint(app);
+    await app.mouse.move(mid.x, mid.y + 5);
+    await app.mouse.move(mid.x, mid.y, { steps: 2 });
+    const straight = await app.evaluate(() => window.__apme.edges.get()[1].id);
+    await expect.poll(() => app.evaluate(() => window.__apme.hoverEdge())).toBe(straight);
+  });
+});

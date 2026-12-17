@@ -39,7 +39,9 @@ const HOOK = `
       undo: undo,
       redo: redo,
       checkpoint: checkpoint,
-      connectTarget: function () { return edgeAddTarget; }
+      connectTarget: function () { return edgeAddTarget; },
+      edgeLabelAnchor: function (id) { return edgeLabelAnchor(edges.get(id)); },
+      hoverEdge: function () { return hoverEdgeId; }
     };`;
 
 let patchedHtml = null;
