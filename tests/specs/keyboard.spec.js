@@ -1,5 +1,5 @@
 // Keyboard-only shortcuts: Open, Export, deselect and connect mode.
-const { test, expect, loadMermaid, nodeIdByLabel, nodePagePos, onDialog } = require("../helpers/app");
+const { test, expect, loadMermaid, nodeIdByLabel, nodePagePos, onDialog, typeLabel } = require("../helpers/app");
 
 const GRAPH = [
   "flowchart RL",
@@ -551,8 +551,7 @@ test.describe("shortcuts work on non-Latin keyboard layouts (#91)", () => {
   test("Ctrl+Z undoes and Ctrl+Shift+Z redoes", async ({ app }) => {
     await setup(app);
     await app.keyboard.press("n");
-    await app.keyboard.type("New");
-    await app.keyboard.press("Enter");
+    await typeLabel(app, "New");
     expect(await nodeCount(app)).toBe(4);
     expect(await press(app, { key: "я", code: "KeyZ", ctrlKey: true })).toBe(true);
     expect(await nodeCount(app)).toBe(3);
