@@ -655,7 +655,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       right, path flows to the left (default). 'LR' = master on the left,
       path flows to the right. Toggled by the D key. */
   var layoutDirection = "RL";
-  var lastFilename = "attack-path.md";
+  var DEFAULT_FILENAME = "attack-path.md";
+  var lastFilename = DEFAULT_FILENAME;
   /*  Live handle to the file opened/saved via the File System Access API
       (Chromium, secure context). When set, Save overwrites that file in place;
       otherwise Save prompts/picks a new one. Reset by New and by a fallback
@@ -6770,6 +6771,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     markSaved();   /* the empty starting canvas is "clean" */
     document.getElementById("btn-new").addEventListener("click", function () {
       if (clearGraph(false)) {
+        /*  A new map isn't the old file: Save and image export start from
+            the default name, as on a fresh page (#74). */
+        lastFilename = DEFAULT_FILENAME;
         markSaved();      /* a fresh empty canvas is "clean" */
         resetHistory();   /* ...and starts a fresh history (New isn't undoable) */
       }

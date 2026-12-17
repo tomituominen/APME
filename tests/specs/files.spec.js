@@ -81,3 +81,21 @@ test("opening a file that isn't a map leaves Save's target alone (#67)", async (
   await app.locator("#btn-save").click();
   await expect.poll(() => app.evaluate(() => window.__writes)).toEqual(["map.md"]);
 });
+
+test("after New, Save suggests the default name, not the old file's (#74)", async ({ app }) => {
+  await loadMermaid(app, SAMPLE, "prod-incident.md");
+  const dialogs = [];
+  onDialog(app, (d) => {
+    dialogs.push([d.type(), d.defaultValue()]);
+    return d.type() === "confirm" ? d.accept() : d.dismiss();
+  });
+  await app.locator("#btn-new").click();
+  await app.locator("#network").focus();
+  await app.keyboard.press("n");
+  await expect(app.locator("#inline-editor")).toBeFocused();
+  await app.keyboard.type("Fresh");
+  await app.keyboard.press("Enter");
+  await app.locator("#btn-save").click();
+  await expect.poll(() => dialogs.length).toBe(2);
+  expect(dialogs[1]).toEqual(["prompt", "attack-path.md"]);
+});
