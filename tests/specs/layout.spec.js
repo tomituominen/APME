@@ -293,18 +293,29 @@ test("one press of A reaches the final layout (#68)", async ({ app }) => {
     return out;
   });
   // Drag a level 1 node well away, as a user tidying up would.
+  const start = (await positions()).c1;
   const from = await nodePagePos(app, "c1");
   await app.mouse.move(from.x, from.y);
   await app.mouse.down();
   await app.mouse.move(from.x + 40, from.y + 150, { steps: 8 });
   await app.mouse.up();
+  expect(Math.abs((await positions()).c1[1] - start[1]), "the drag moved c1").toBeGreaterThan(50);
 
+  // Wait out the layout animation (280 ms): positions stop changing.
+  const settled = async () => {
+    let last = null;
+    await expect.poll(async () => {
+      const now = JSON.stringify(await positions());
+      const same = now === last;
+      last = now;
+      return same;
+    }, { intervals: [150] }).toBe(true);
+    return JSON.parse(last);
+  };
   await app.keyboard.press("a");
-  await app.waitForTimeout(800);   // the layout animation is 280 ms
-  const once = await positions();
+  const once = await settled();
   await app.keyboard.press("a");
-  await app.waitForTimeout(800);
-  expect(await positions()).toEqual(once);
+  expect(await settled()).toEqual(once);
 
   // ...and it is the instant layout's answer.
   await app.evaluate(() => window.__apme.autoLayout());
