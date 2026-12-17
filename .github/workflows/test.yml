@@ -29,11 +29,11 @@ jobs:
           # Playwright's Linux WebKit draws the canvas in software, about 30x
           # slower than the other engines, so timing-sensitive tests fail
           # there. macOS WebKit is the engine Safari users actually get.
-          # Disabled for now: GitHub keeps failing to find a macOS runner
-          # for it (#66). Run WebKit locally before a release instead:
-          #   npx playwright test --project=webkit
-          # - browser: webkit
-          #   os: macos-latest
+          # Not a required check: GitHub is sometimes short of macOS
+          # runners (#66), and rerun-no-runner.yml retries a job that got
+          # none.
+          - browser: webkit
+            os: macos-latest
     defaults:
       run:
         working-directory: tests
