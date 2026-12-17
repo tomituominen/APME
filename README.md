@@ -82,7 +82,7 @@ flowchart RL
 | **E**           | Add / edit the note on the selected node        |
 | **← ↑ → ↓**     | Move the selection to the nearest node; the opposite arrow steps back the way you came |
 | **R**           | Rename selected node                            |
-| **Del** / **Backspace** | Delete selected (with cascade)          |
+| **Del** / **Backspace** | Delete selected (with cascade); the master node is never deleted |
 | **D**           | Flip layout direction (LR ↔ RL)                 |
 | **A**           | Auto layout: un-pin everything, reflow, and fit |
 | **F**           | Fit the whole graph to the viewport             |

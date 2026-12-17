@@ -449,3 +449,45 @@ test.describe("Delete after New or Open, and for lines", () => {
     expect(await app.evaluate(() => window.__apme.network.getViewPosition())).toEqual(view);
   });
 });
+
+test.describe("the master node can't be deleted (#80)", () => {
+  // x points INTO the master, so a cascade from x used to reach it.
+  const MAP = 'flowchart RL\n  m(("M"))\n  a["A"]\n  b["B"]\n  x["X"]\n  m --- a\n  a --- b\n  x --- m\n';
+  const ids = (app) => app.evaluate(() => window.__apme.nodes.getIds().sort());
+  async function del(app, sel) {
+    await app.evaluate((s) => {
+      window.__apme.network.selectNodes(s, false);   // nodes only, like a click
+      if (document.activeElement) document.activeElement.blur();
+    }, sel);
+    await app.keyboard.press("Delete");
+    return app.locator("#status").textContent();   // read once: it's a flash
+  }
+
+  test("Delete on the master alone keeps it and says why", async ({ app }) => {
+    await loadMermaid(app, MAP);
+    expect(await del(app, ["m"])).toBe("The master node can't be deleted.");
+    expect(await ids(app)).toEqual(["a", "b", "m", "x"]);
+  });
+
+  test("Delete on the master and another node deletes only the other", async ({ app }) => {
+    await loadMermaid(app, MAP);
+    expect(await del(app, ["m", "a"])).toContain("the master node can't be deleted");
+    expect(await ids(app)).toEqual(["m", "x"]);
+  });
+
+  test("the cascade from a node with a line into the master stops there", async ({ app }) => {
+    await loadMermaid(app, MAP);
+    await del(app, ["x"]);
+    expect(await ids(app)).toEqual(["a", "b", "m"]);
+    expect(await app.evaluate(() => window.__apme.nodes.get("m")._master)).toBe(true);
+  });
+
+  test("cancelling the first node of an empty map still removes it", async ({ app }) => {
+    await app.locator("#network").focus();
+    await app.keyboard.press("n");
+    await expect(app.locator("#inline-editor")).toBeFocused();
+    expect(await app.evaluate(() => window.__apme.nodes.get()[0]._master)).toBe(true);
+    await app.keyboard.press("Escape");
+    expect(await nodeCount(app)).toBe(0);
+  });
+});

@@ -1280,13 +1280,16 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       children[e.from].push(e.to);
     });
     var queue = [];
+    /*  The master is never deleted (#80): it is neither a root nor reached,
+        so nothing past it is reached through it either. */
     rootIds.forEach(function (id) {
-      if (!result[id]) { result[id] = true; queue.push(id); }
+      if (!result[id] && !isMaster(nodes.get(id))) { result[id] = true; queue.push(id); }
     });
     while (queue.length > 0) {
       var id = queue.shift();
       (children[id] || []).forEach(function (cid) {
-        if (!result[cid] && nodes.get(cid)) {
+        var cn = nodes.get(cid);
+        if (!result[cid] && cn && !isMaster(cn)) {
           result[cid] = true;
           queue.push(cid);
         }
@@ -6336,6 +6339,21 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       var selDel = network.getSelection();
       if (!selDel || (selDel.nodes.length === 0 && selDel.edges.length === 0)) return;
 
+      /*  The master is the map's unwanted outcome; every map keeps it (#80).
+          Delete the rest of the selection, if any. */
+      var keptMaster = selDel.nodes.some(function (id) { return isMaster(nodes.get(id)); });
+      if (keptMaster) {
+        selDel = {
+          nodes: selDel.nodes.filter(function (id) { return !isMaster(nodes.get(id)); }),
+          edges: selDel.edges
+        };
+        if (selDel.nodes.length === 0 && selDel.edges.length === 0) {
+          e.preventDefault();
+          flashStatus("The master node can't be deleted.");
+          return;
+        }
+      }
+
       /*  Cascade: deleting a node also removes everything downstream
           (its descendants via outgoing edges). Compute the full set
           BEFORE any removal so we can mark focus targets accordingly. */
@@ -6397,6 +6415,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         prevSelectedNode = null;
       }
 
+      if (keptMaster) flashStatus("Deleted the rest; the master node can't be deleted.");
       e.preventDefault();
     }
   }
