@@ -140,26 +140,49 @@ test.describe("Open and Save report real errors instead of falling back (#75)", 
     expect(chooser).toBe(false);
   });
 
-  test("a failed write is reported, the map stays unsaved and keeps its file", async ({ app }) => {
+  async function openThenFailWrites(app) {
     await fakeFS(app, {});
     await app.locator("#btn-open").click();
     await expect.poll(() => app.evaluate(() => window.__apme.nodes.length)).toBe(6);
     await app.evaluate(() => window.__apme.nodes.update({ id: "n5", label: "EDITED" }));
     await fakeFS(app, { write: "NotAllowedError" });
+  }
+
+  test("a failed write is reported; declining the copy leaves the map unsaved with its file", async ({ app }) => {
+    await openThenFailWrites(app);
     const dialogs = [];
     onDialog(app, (d) => { dialogs.push([d.type(), d.message()]); return d.dismiss(); });
 
     await app.locator("#btn-save").click();
     await expect.poll(() => dialogs.length).toBe(1);
-    expect(dialogs[0][0]).toBe("alert");
+    expect(dialogs[0][0]).toBe("confirm");
     expect(dialogs[0][1]).toContain("Couldn't save map.md");
+    expect(dialogs[0][1]).toContain("Download a copy instead?");
     expect(await app.evaluate(() => window.__apme.hasUnsavedChanges())).toBe(true);
 
     // Save again goes to the same file, not to a filename prompt.
     await app.locator("#btn-save").click();
     await expect.poll(() => dialogs.length).toBe(2);
-    expect(dialogs.map((d) => d[0])).toEqual(["alert", "alert"]);
+    expect(dialogs.map((d) => d[0])).toEqual(["confirm", "confirm"]);
     expect(await app.evaluate(() => window.__calls)).toEqual(["write map.md", "write map.md"]);
+  });
+
+  test("after a failed write, the user can download a copy", async ({ app }) => {
+    await openThenFailWrites(app);
+    const dialogs = [];
+    onDialog(app, (d) => {
+      dialogs.push(d.type());
+      return d.type() === "prompt" ? d.accept("copy.md") : d.accept();
+    });
+    const [download] = await Promise.all([
+      app.waitForEvent("download"),
+      app.locator("#btn-save").click(),
+    ]);
+    expect(dialogs).toEqual(["confirm", "prompt"]);
+    expect(download.suggestedFilename()).toBe("copy.md");
+    const saved = fs.readFileSync(await download.path(), "utf8");
+    expect(saved).toContain("EDITED");
+    expect(await app.evaluate(() => window.__apme.hasUnsavedChanges())).toBe(false);
   });
 
   test("a picker that can't be used still falls back", async ({ app }) => {

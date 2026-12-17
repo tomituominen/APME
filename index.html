@@ -5464,10 +5464,15 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
               return;
             }
             /*  Writing the chosen file failed (permission, disk full, file
-                gone). Say so; the map stays unsaved and keeps its file. */
-            window.alert("Couldn't save " + (target && target.name ? target.name : "the file") + ":\n\n" +
+                gone). Say so, and offer the download route as a way out;
+                declined, the map stays unsaved and keeps its file. */
+            var copy = window.confirm("Couldn't save " + (target && target.name ? target.name : "the file") + ":\n\n" +
               (err && err.message ? err.message : err) +
-              "\n\nYour map is not saved. Try again, or use Save As (Shift+Cmd/Ctrl+S) to pick another file.");
+              "\n\nDownload a copy instead? (Cancel leaves your map unsaved: try again, or use Save As, Shift+Cmd/Ctrl+S, to pick another file.)");
+            if (copy) {
+              fileHandle = null;   /* the map now lives in the downloaded copy */
+              downloadMermaidFallback(md);
+            }
           });
       })();
       return;
