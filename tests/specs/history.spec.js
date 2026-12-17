@@ -473,6 +473,7 @@ test.describe("a cancelled new node on an unpinned map moves nothing (#70)", () 
     ["Tab, then Esc", "Tab", "Escape"],
     ["Enter (sibling), then Esc", "Enter", "Escape"],
     ["Tab, then Enter with no label", "Tab", "Enter"],
+    ["N (free node), then Esc", "n", "Escape"],
   ]) {
     test(name, async ({ app }) => {
       await loadMermaid(app, LOOSE);
