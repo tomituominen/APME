@@ -2481,6 +2481,21 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         so typing into the note doesn't accidentally trigger graph actions. */
     ta.addEventListener("keydown", function (e) {
       if (isImeKey(e)) { e.stopPropagation(); return; }
+      /*  Cmd/Ctrl+S and Cmd/Ctrl+O as in the label editor: save the note,
+          then save or open the map. Stopping propagation below would hide
+          them from the global handler, leaving the browser's own dialogs (#73). */
+      if ((e.key === "s" || e.key === "S") && (e.metaKey || e.ctrlKey) && !e.altKey) {
+        e.preventDefault(); e.stopPropagation();
+        commitNoteEditor();
+        saveMermaid({ saveAs: e.shiftKey });
+        return;
+      }
+      if ((e.key === "o" || e.key === "O") && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+        e.preventDefault(); e.stopPropagation();
+        commitNoteEditor();
+        openGraph();
+        return;
+      }
       if (e.key === "Escape") {
         e.preventDefault(); e.stopPropagation();
         hideNoteEditor();

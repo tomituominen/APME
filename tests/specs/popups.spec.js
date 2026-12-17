@@ -378,3 +378,37 @@ test.describe("connect mode (C) ends cleanly (#22)", () => {
     });
   }
 });
+
+test.describe("Cmd/Ctrl+S and Cmd/Ctrl+O work in the note editor (#73)", () => {
+  test("Save saves the note, then the map", async ({ app }) => {
+    const id = await setup(app, "B");
+    await app.keyboard.press("e");
+    await expect(app.locator("#note-editor textarea")).toBeFocused();
+    await app.keyboard.type("typed just before saving");
+    onDialog(app, (d) => (d.type() === "prompt" ? d.accept("noted.md") : d.dismiss()));
+    const [download] = await Promise.all([
+      app.waitForEvent("download"),
+      app.keyboard.press("ControlOrMeta+s"),
+    ]);
+    await expect(app.locator("#note-editor")).toBeHidden();
+    expect(await app.evaluate((i) => window.__apme.nodes.get(i)._note, id)).toBe("typed just before saving");
+    const saved = require("fs").readFileSync(await download.path(), "utf8");
+    expect(saved).toContain("typed just before saving");
+  });
+
+  test("Open saves the note, then opens", async ({ app }) => {
+    const id = await setup(app, "B");
+    await app.keyboard.press("e");
+    await expect(app.locator("#note-editor textarea")).toBeFocused();
+    await app.keyboard.type("kept");
+    const asked = [];
+    onDialog(app, (d) => { asked.push(d.message()); return d.accept(); });
+    const [chooser] = await Promise.all([
+      app.waitForEvent("filechooser"),
+      app.keyboard.press("ControlOrMeta+o"),
+    ]);
+    expect(chooser).toBeTruthy();
+    expect(asked).toEqual(["Discard your unsaved changes and open another file?"]);
+    expect(await app.evaluate((i) => window.__apme.nodes.get(i)._note, id)).toBe("kept");
+  });
+});
