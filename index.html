@@ -5142,6 +5142,10 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       time (quadratic), so a crafted 200k-character label froze the tab.
       Real labels are a few words; 1,000 characters is far beyond that. */
   var MAX_LABEL_LENGTH = 1000;
+  /*  Export appends a note marker (" ①", or " (21)" past 20 notes) to a
+      noted node's label, so a file's node label may be this much longer.
+      The loader strips the marker, then applies MAX_LABEL_LENGTH (#78). */
+  var NOTE_MARKER_ROOM = 12;
 
   /*  Escape a label for inclusion inside a Mermaid double-quoted string.
       Mermaid uses HTML-ish escapes (`#quot;` for ", `&lt;`/`&gt;`/`&amp;`)
@@ -5583,11 +5587,12 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       dir: "RL", nodes: [], edges: [], styles: Object.create(null),
       truncated: 0, skipped: 0, idMap: Object.create(null)
     };
-    function clampLabel(s) {
+    function clampLabel(s, room) {
       s = String(s);
-      if (s.length <= MAX_LABEL_LENGTH) return s;
+      var max = MAX_LABEL_LENGTH + (room || 0);
+      if (s.length <= max) return s;
       out.truncated++;
-      return s.slice(0, MAX_LABEL_LENGTH);
+      return s.slice(0, max);
     }
     /*  vis-network keeps nodes in a plain object, so a node whose id is an
         Object.prototype name (`constructor`, `toString`, ...) is never
@@ -5671,19 +5676,19 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
             the stored entry if this mention carries richer info. */
         var ex = out.nodes.find(function (n) { return n.id === id; });
         if (ex) {
-          if (label != null && label.length > 0 && (!ex.label || ex.label === rawId.slice(0, MAX_LABEL_LENGTH))) ex.label = clampLabel(label);
+          if (label != null && label.length > 0 && (!ex.label || ex.label === rawId.slice(0, MAX_LABEL_LENGTH + NOTE_MARKER_ROOM))) ex.label = clampLabel(label, NOTE_MARKER_ROOM);
           if (shape && shape !== "box") ex.shape = shape;
         }
         return;
       }
       seen[id] = true;
-      out.nodes.push({ id: id, label: clampLabel(label != null ? label : rawId), shape: shape || "box" });
+      out.nodes.push({ id: id, label: clampLabel(label != null ? label : rawId, NOTE_MARKER_ROOM), shape: shape || "box" });
     }
     function noteEdgeRef(rawId) {
       var id = safeId(rawId);
       if (!seen[id]) {
         seen[id] = true;
-        out.nodes.push({ id: id, label: clampLabel(rawId), shape: "box" });
+        out.nodes.push({ id: id, label: clampLabel(rawId, NOTE_MARKER_ROOM), shape: "box" });
       }
       return id;
     }
@@ -5907,8 +5912,21 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       masterId = firstCircle ? firstCircle.id : (parsed.nodes[0] ? parsed.nodes[0].id : null);
     }
 
+    /*  A noted node's label carries the marker export appended: strip it
+        (once; a label may itself end in one), then apply the length cap
+        the parser left room for (#78). */
+    var notedIds = Object.create(null);
+    if (meta && meta.notes && typeof meta.notes === "object") {
+      Object.keys(meta.notes).forEach(function (id) {
+        var t = meta.notes[id];
+        if (typeof t === "string" && t.length > 0) notedIds[id] = true;
+      });
+    }
     var nodeList = parsed.nodes.map(function (n) {
-      var out2 = { id: n.id, label: n.label != null ? n.label : n.id };
+      var lab = n.label != null ? n.label : n.id;
+      if (notedIds[n.id]) lab = stripNoteMarker(lab);
+      if (lab.length > MAX_LABEL_LENGTH) { lab = lab.slice(0, MAX_LABEL_LENGTH); parsed.truncated++; }
+      var out2 = { id: n.id, label: lab };
       if (n.id === masterId) {
         /* Master styling overrides shape to circle + red. */
         var mp = masterNodeProps();
@@ -6002,11 +6020,9 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
           if (!nd) return;
           var n = meta.notes[id];
           if (typeof n === "string" && n.length > 0) {
-            /*  Restore the hover note, AND strip the footnote marker
-                (①②… or "(n)") that export appended to the visible label,
-                so the tool shows the clean label again. */
-            var clean = stripNoteMarker(nd.label != null ? nd.label : id);
-            noteUpdates.push({ id: id, _note: n, title: n, label: clean });
+            /*  Restore the hover note. Its footnote marker (①②… or "(n)")
+                was already stripped from the label above. */
+            noteUpdates.push({ id: id, _note: n, title: n });
           }
         });
         if (noteUpdates.length > 0) nodes.update(noteUpdates);

@@ -312,3 +312,37 @@ test.describe("node positions are limited to ±100,000 (#32)", () => {
     expect(await app.evaluate(() => { const b = window.__apme.nodes.get("b"); return [b.x, b.y, !!b._pinned]; })).toEqual([-100000, 100000, true]);
   });
 });
+
+test.describe("noted labels at the length limit survive save and reload (#78)", () => {
+  // Export appends " ①" (or " (21)" past 20 notes), which pushed labels
+  // near the 1,000-character cap over it on reload.
+  for (const [len, notes] of [[1000, 1], [999, 1], [996, 21], [1000, 21]]) {
+    test(`${len} characters, ${notes} note${notes > 1 ? "s" : ""}`, async ({ app }) => {
+      const lines = ["flowchart RL", '  m(("M"))'];
+      const noteMap = {};
+      for (let i = 1; i <= notes; i++) {
+        lines.push(`  n${i}["N${i}"]`, `  m --- n${i}`);
+        noteMap[`n${i}`] = `note ${i}`;
+      }
+      lines.splice(1, 0, `%% APM-DATA: ${JSON.stringify({ v: 1, dir: "RL", master: "m", pos: {}, bends: {}, notes: noteMap })}`);
+      await loadMermaid(app, lines.join("\n"));
+      // The last noted node gets the longest marker; give it the long label.
+      const long = "x".repeat(len - 3) + "end";
+      await app.evaluate(([id, l]) => window.__apme.nodes.update({ id, label: l }), [`n${notes}`, long]);
+      await loadMermaid(app, await save(app));
+      const got = await app.evaluate((id) => window.__apme.nodes.get(id), `n${notes}`);
+      expect(got.label.length).toBe(len);
+      expect(got.label).toBe(long);
+      expect(got._note).toBe(`note ${notes}`);
+      // Read once: the status flash clears itself, so a waiting
+      // not-contains check would pass once it is gone.
+      expect(await app.locator("#status").textContent()).not.toContain("truncated");
+    });
+  }
+
+  test("an unnoted label is still capped at 1,000 characters", async ({ app }) => {
+    await loadMermaid(app, `flowchart RL\n  m(("M"))\n  a["${"y".repeat(1005)}"]\n  m --- a\n`);
+    expect(await app.evaluate(() => window.__apme.nodes.get("a").label.length)).toBe(1000);
+    await expect(app.locator("#status")).toContainText("1 over-long label truncated");
+  });
+});
