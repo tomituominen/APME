@@ -1540,6 +1540,35 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     return prev;
   }
 
+  /*  Creating a node re-runs the layout, which can move its siblings.
+      Remember where every node was, so that dropping the node again
+      (Esc, or an empty label) puts them back and leaves nothing to undo
+      (#70). Keyed by the new node's id, so dropping an older empty node
+      never undoes a newer node's layout. */
+  var _preCreateLayout = null;   /* { id, pos } */
+  function rememberLayoutBefore(newId) {
+    var pos = {};
+    try { pos = network.getPositions(); } catch (e) {}
+    _preCreateLayout = { id: newId, pos: pos };
+  }
+
+  /*  Remove an empty new node and its edges, and undo the layout its
+      creation caused. The other nodes go back FIRST: removing the node
+      redraws at once, and that closes the editor and records the state. */
+  function dropEmptyNewNode(id) {
+    var before = _preCreateLayout;
+    if (before && before.id === id) {
+      _preCreateLayout = null;
+      Object.keys(before.pos).forEach(function (nid) {
+        var p = before.pos[nid];
+        if (nodes.get(nid)) { try { network.moveNode(nid, p.x, p.y); } catch (e) {} }
+      });
+    }
+    var connected = network.getConnectedEdges(id);
+    if (connected && connected.length) edges.remove(connected);
+    nodes.remove(id);
+  }
+
   /*  Helper for commit/cancel: after auto-deleting an empty new node,
       restore focus to the node that was selected BEFORE the new one
       (captured in prevSelectedNode by the selection-history tracker
@@ -1570,9 +1599,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         if (label === "") {
           if (inlineEditorIsNew) {
             /* Drop the empty new node and its dangling edges. */
-            var connected = network.getConnectedEdges(target.id);
-            if (connected && connected.length) edges.remove(connected);
-            nodes.remove(target.id);
+            dropEmptyNewNode(target.id);
             hideInlineEditor();
             restoreFocusAfterEmptyNew(target.id);
             return null;
@@ -1599,9 +1626,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     try {
       var target = inlineEditorTarget;
       if (target.type === "node" && inlineEditorIsNew) {
-        var connected = network.getConnectedEdges(target.id);
-        if (connected && connected.length) edges.remove(connected);
-        nodes.remove(target.id);
+        dropEmptyNewNode(target.id);
         hideInlineEditor();
         restoreFocusAfterEmptyNew(target.id);
         return;
@@ -1739,6 +1764,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         The `direction` arg ("right"/"left") is only used to flip the edge
         direction for Shift+Tab. */
     var newId = newNodeId();
+    rememberLayoutBefore(newId);
     nodes.add({ id: newId, label: "", x: 0, y: 0 });
     if (direction === "left") {
       edges.add({ from: newId, to: fromId, dashes: DEFAULT_EDGE_DASHES });
@@ -1776,6 +1802,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     var sy = selPos && typeof selPos.y === "number" ? selPos.y : 0;
 
     var newId = newNodeId();
+    rememberLayoutBefore(newId);
     nodes.add({ id: newId, label: "", x: sx, y: sy + 1 });
     if (parents.length > 0) {
       edges.add(parents.map(function (p) { return { from: p, to: newId, dashes: DEFAULT_EDGE_DASHES }; }));
@@ -1975,6 +2002,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       safety++;
     }
     var id = newNodeId();
+    rememberLayoutBefore(id);
     nodes.add(applyMasterIfFirst({ id: id, label: "", x: x, y: y }));
     autoLayout();
     try { network.selectNodes([id], false); } catch (e) {}

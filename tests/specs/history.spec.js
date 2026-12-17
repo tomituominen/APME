@@ -449,3 +449,47 @@ test("history keeps the last 100 steps", async ({ app }) => {
   // 100 steps back from "step 105" lands on "step 5"; the base state is gone.
   expect(undone).toEqual({ n: 100, finalLabel: "step 5" });
 });
+
+test.describe("a cancelled new node on an unpinned map moves nothing (#70)", () => {
+  // No stored positions, so creating a node re-flows its siblings.
+  const LOOSE = [
+    "flowchart RL",
+    '  m(("Master"))',
+    '  a["Alpha"]',
+    '  b["Bravo"]',
+    '  c["Charlie"]',
+    "  m --- a",
+    "  m --- b",
+    "  a --- c",
+  ].join("\n");
+  const positions = (page) => page.evaluate(() => {
+    const p = window.__apme.network.getPositions();
+    const out = {};
+    for (const id of Object.keys(p).sort()) out[id] = [Math.round(p[id].x), Math.round(p[id].y)];
+    return out;
+  });
+
+  for (const [name, key, end] of [
+    ["Tab, then Esc", "Tab", "Escape"],
+    ["Enter (sibling), then Esc", "Enter", "Escape"],
+    ["Tab, then Enter with no label", "Tab", "Enter"],
+  ]) {
+    test(name, async ({ app }) => {
+      await loadMermaid(app, LOOSE);
+      await app.waitForTimeout(SETTLE_MS);
+      const before = await positions(app);
+      const nodesBefore = await app.evaluate(() => window.__apme.nodes.length);
+      await select(app, "a");
+      await app.keyboard.press(key);
+      await expect(app.locator("#inline-editor")).toBeFocused();
+      expect(await positions(app), "the new node moved others").not.toEqual(before);
+      await app.keyboard.press(end);
+      await expect(app.locator("#inline-editor")).toBeHidden();
+      expect(await app.evaluate(() => window.__apme.nodes.length)).toBe(nodesBefore);
+      expect(await positions(app)).toEqual(before);
+      expect(await app.evaluate(() => window.__apme.hasUnsavedChanges()), "nothing to save").toBe(false);
+      await app.keyboard.press(UNDO);
+      await expect(status(app)).toHaveText("Nothing to undo");
+    });
+  }
+});
