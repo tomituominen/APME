@@ -701,6 +701,8 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
        owns, i.e. unsaved work left by a closed or crashed tab, for one-click
        recovery. The offered draft stays in storage, untouched by new edits,
        until Restore or Discard (see startRecoveryCheck).
+     - Saving a map removes the drafts of the same file left by closed tabs:
+       they hold older work than the saved file (dropOlderDraftsOf, #84).
      =========================================================================== */
   var AUTOSAVE_KEY = "apme:autosave:v1";            /* pre-1.1 single slot: read, never written */
   var AUTOSAVE_PREFIX = AUTOSAVE_KEY + ":";          /* + tab id */
@@ -826,43 +828,85 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     setTabId(id);
     openTabChannel();
 
+    pingOpenTabs(function (live) {
+      /*  A duplicated tab inherits sessionStorage, so an open tab may already
+          use this id: take a fresh one. */
+      if (live[_tabId]) setTabId(newTabId());
+      var best = null;
+      forEachOrphanDraft(live, function (k, d) {
+        if (!best || (d.savedAt || 0) > (best.draft.savedAt || 0)) best = { key: k, draft: d };
+      });
+      if (!best) return;
+      _pendingDraftKey = best.key;
+      showRecoveryBanner(best.draft);
+    });
+  }
+
+  /*  Ask which tabs are open; calls back with a set of their ids after
+      TAB_PING_MS (at once without BroadcastChannel). This tab doesn't
+      answer its own ping. */
+  function pingOpenTabs(done) {
     var live = Object.create(null);
     var ch = null;
     if (typeof BroadcastChannel !== "undefined") {
       try {
-        _pingNonce = newTabId();
+        var nonce = newTabId();
+        _pingNonce = nonce;
         ch = new BroadcastChannel(TAB_CHANNEL);
         ch.onmessage = function (ev) {
           var m = ev.data;
-          if (m && m.type === "here" && m.nonce === _pingNonce && typeof m.id === "string") live[m.id] = true;
+          if (m && m.type === "here" && m.nonce === nonce && typeof m.id === "string") live[m.id] = true;
         };
-        ch.postMessage({ type: "ping", nonce: _pingNonce });
+        ch.postMessage({ type: "ping", nonce: nonce });
       } catch (e) { ch = null; }
     }
     setTimeout(function () {
       if (ch) { try { ch.close(); } catch (e) {} }
-      /*  A duplicated tab inherits sessionStorage, so an open tab may already
-          use this id: take a fresh one. */
-      if (live[_tabId]) setTabId(newTabId());
-      var mine = myDraftKey();
-      var best = null;
-      if (autosaveAvailable()) {
-        try {
-          for (var i = 0; i < localStorage.length; i++) {
-            var k = localStorage.key(i);
-            if (!k || k === mine) continue;
-            if (k !== AUTOSAVE_KEY && k.indexOf(AUTOSAVE_PREFIX) !== 0) continue;
-            var owner = k === AUTOSAVE_KEY ? null : k.slice(AUTOSAVE_PREFIX.length);
-            if (owner && live[owner]) continue;   /* an open tab's work */
-            var d = readDraft(k);
-            if (d && (!best || (d.savedAt || 0) > (best.draft.savedAt || 0))) best = { key: k, draft: d };
-          }
-        } catch (e) {}
-      }
-      if (!best) return;
-      _pendingDraftKey = best.key;
-      showRecoveryBanner(best.draft);
+      done(live);
     }, ch ? TAB_PING_MS : 0);
+  }
+
+  /*  Calls fn(key, draft) for each readable draft that is not this tab's and
+      whose tab isn't open (live, from pingOpenTabs): work left by a closed
+      or crashed tab, including the pre-1.1 single slot. */
+  function forEachOrphanDraft(live, fn) {
+    if (!autosaveAvailable()) return;
+    var mine = myDraftKey();
+    var found = [];
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (!k || k === mine) continue;
+        if (k !== AUTOSAVE_KEY && k.indexOf(AUTOSAVE_PREFIX) !== 0) continue;
+        var owner = k === AUTOSAVE_KEY ? null : k.slice(AUTOSAVE_PREFIX.length);
+        if (owner && live[owner]) continue;   /* an open tab's work */
+        var d = readDraft(k);
+        if (d) found.push([k, d]);
+      }
+    } catch (e) {}
+    /* Collected first: fn may remove keys, which reorders localStorage. */
+    found.forEach(function (f) { fn(f[0], f[1]); });
+  }
+
+  /*  After a save: the map is in a file now, so drafts of it left by closed
+      tabs are older than what was saved, and restoring one would bring back
+      older work (#84). Remove them. "Of it" means the same file name as the
+      map had while it was edited; the default name is shared by every new
+      map, so those drafts are kept. Drafts of open tabs are never touched. */
+  function dropOlderDraftsOf(name, savedAt) {
+    if (!name || name === DEFAULT_FILENAME || !autosaveAvailable()) return;
+    pingOpenTabs(function (live) {
+      forEachOrphanDraft(live, function (k, d) {
+        if (d.filename !== name || !((d.savedAt || 0) < savedAt)) return;
+        removeDraft(k);
+        if (k === _pendingDraftKey) {
+          /* The banner offers this draft: it's gone, so is the offer. */
+          _pendingDraftKey = null;
+          var bar = document.getElementById("recovery-banner");
+          if (bar && bar.parentNode) bar.parentNode.removeChild(bar);
+        }
+      });
+    });
   }
 
   /*  #57: show the canvas focus frame only when focus got there by Tab or
@@ -5466,6 +5510,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     }
     var saveAs = !!(opts && opts.saveAs);
     var md = exportMermaid();
+    var editedName = lastFilename, startedAt = Date.now();   /* for dropOlderDraftsOf */
 
     if (supportsFSA()) {
       (function () {
@@ -5498,6 +5543,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
             lastFilename = h.name || lastFilename;
             lastSavedSignature = md;   /* graph now matches what's on disk */
             flushAutosave();           /* ...so drop the draft now */
+            dropOlderDraftsOf(editedName, startedAt);
             flashStatus("Saved " + lastFilename + " (" + nodes.length + " nodes, " + edges.length + " edges)");
           })
           .catch(function (err) {
@@ -5528,6 +5574,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
   /*  Filename-prompt + Blob-download save for environments without the File
       System Access API. */
   function downloadMermaidFallback(md) {
+    var editedName = lastFilename, startedAt = Date.now();   /* for dropOlderDraftsOf */
     var suggested = normaliseSaveName(lastFilename);
     var name = window.prompt("Save as (filename):", suggested);
     if (name == null) { flashStatus("Save cancelled."); return; }
@@ -5536,6 +5583,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     downloadBlob(new Blob([md], { type: "text/markdown" }), name);
     lastSavedSignature = md;   /* graph now matches the downloaded file */
     flushAutosave();           /* ...so drop the draft now */
+    dropOlderDraftsOf(editedName, startedAt);
     flashStatus("Saved " + name + " (" + nodes.length + " nodes, " + edges.length + " edges)");
   }
 

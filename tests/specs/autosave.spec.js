@@ -272,3 +272,60 @@ test.describe("layout keys are autosaved (#72)", () => {
     expect((await draft(app)).mermaid).toBe(await exported(app));
   });
 });
+
+test.describe("Saving removes older drafts of the same file (#84)", () => {
+  async function save(page, name) {
+    onDialog(page, (d) => (d.type() === "prompt" ? d.accept(name) : d.accept()));
+    await Promise.all([page.waitForEvent("download"), page.locator("#btn-save").click()]);
+    await page.waitForTimeout(500); // the open-tabs check before the cleanup
+  }
+
+  test("an older draft isn't offered again after Restore and Save", async ({ app }) => {
+    await makeDirtyDraft(app, "OLDER");
+    await reload(app);                         // leave the OLDER banner alone
+    await makeDirtyDraft(app, "NEWER");
+    await reload(app);
+    const banner = app.locator("#recovery-banner");
+    await banner.locator("button.rb-primary").click();
+    expect(await app.evaluate(() => window.__apme.nodes.get("a").label)).toBe("NEWER");
+    await save(app, "draft.md");
+    expect(await drafts(app)).toEqual([]);
+    await reload(app);
+    await app.waitForTimeout(500);
+    await expect(banner).toHaveCount(0);
+  });
+
+  test("the offer of a same-file draft goes with it", async ({ app }) => {
+    await makeDirtyDraft(app, "CRASHED");
+    await reload(app);
+    const banner = app.locator("#recovery-banner");
+    await expect(banner).toBeVisible();
+    await makeDirtyDraft(app, "LATER");       // the same file, edited again
+    await save(app, "draft.md");
+    await expect(banner).toHaveCount(0);
+    expect(await drafts(app)).toEqual([]);
+  });
+
+  test("drafts of other files and of open tabs are kept", async ({ app, context }) => {
+    // A closed tab's draft of another file.
+    await loadMermaid(app, GRAPH, "other.md");
+    await app.evaluate(() => { window.__apme.nodes.update({ id: "a", label: "OTHER" }); window.__apme.flushAutosave(); });
+    await reload(app);
+    // An open tab's unsaved draft of the same file.
+    const b = await newTab(context);
+    await makeDirtyDraft(b, "OPEN-TAB");
+    // A new map (default name) left by a closed tab.
+    await app.evaluate(() => {
+      localStorage.setItem("apme:autosave:v1:gone", JSON.stringify({ v: 1, mermaid: 'flowchart RL\n  m(("Master"))\n  a["UNNAMED"]\n  m --- a\n', filename: "attack-path.md", savedAt: Date.now() - 1000 }));
+    });
+
+    await makeDirtyDraft(app, "SAVED");
+    await save(app, "draft.md");
+    const left = (await drafts(app)).map((d) => d.mermaid);
+    expect(left.some((m) => m.includes("OTHER")), "another file's draft").toBe(true);
+    expect(left.some((m) => m.includes("OPEN-TAB")), "an open tab's draft").toBe(true);
+    expect(left.some((m) => m.includes("UNNAMED")), "a default-named draft").toBe(true);
+    expect(left.some((m) => m.includes("SAVED")), "this tab's own draft").toBe(false);
+    await b.close();
+  });
+});

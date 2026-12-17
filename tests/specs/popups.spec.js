@@ -447,5 +447,4 @@ test.describe("Toolbar buttons commit an open label editor first (#83)", () => {
     expect(asked).toEqual(["Discard your unsaved changes and open another file?"]);
     expect(await app.evaluate((i) => window.__apme.nodes.get(i).label, id)).toBe("Typed");
   });
-
 });
