@@ -494,3 +494,22 @@ test.describe("a cancelled new node on an unpinned map moves nothing (#70)", () 
     });
   }
 });
+
+test("bending a line and dragging it back to straight leaves nothing to undo (#77)", async ({ app }) => {
+  await loadMermaid(app, BASE);
+  await app.waitForTimeout(SETTLE_MS);
+  const before = await state(app);
+  const mid = await edgeMidpoint(app, "m", "b");
+  await app.mouse.move(mid.x, mid.y);
+  await app.mouse.down();
+  await app.mouse.move(mid.x, mid.y - 60, { steps: 6 });
+  expect(await app.evaluate(() => window.__apme.edges.get().some((e) => e._bend)), "the line was bent").toBe(true);
+  await app.mouse.move(mid.x, mid.y, { steps: 6 });
+  await app.mouse.up();
+  await app.waitForTimeout(SETTLE_MS);
+  expect(await state(app)).toEqual(before);
+
+  await app.keyboard.press(UNDO);
+  // Read once: the status flash clears itself (#79).
+  expect(await status(app).textContent()).toBe("Nothing to undo");
+});

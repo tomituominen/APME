@@ -1024,7 +1024,15 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       if (p) { c.x = p.x; c.y = p.y; }   /* the DataSet's x/y lag behind drags and layouts */
       return c;
     });
-    return JSON.stringify({ nodes: ns, edges: edges.get(), dir: layoutDirection, curve: EXPORT_CURVE });
+    /*  An edge field set to null means the same as no field (straightening
+        a line writes _bend, color and font as null). Leave nulls out, so a
+        line bent and dragged back to straight is no change (#77). */
+    var es = edges.get().map(function (e) {
+      var c = {};
+      for (var k in e) if (Object.prototype.hasOwnProperty.call(e, k) && e[k] !== null) c[k] = e[k];
+      return c;
+    });
+    return JSON.stringify({ nodes: ns, edges: es, dir: layoutDirection, curve: EXPORT_CURVE });
   }
 
   /*  True while an action is still in progress, so recording now would
