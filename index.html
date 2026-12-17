@@ -961,7 +961,12 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
           the draft would replace it for good (history resets). */
       if (hasUnsavedChanges() &&
           !window.confirm("Replace your current unsaved map with the recovered draft?")) return;
-      loadMermaid(draft.mermaid, draft.filename || undefined);
+      /*  A draft that won't load (after the alert) stays, with its banner:
+          it's the only copy, so it's for the user to retry or discard (#76). */
+      if (!loadMermaid(draft.mermaid, draft.filename || undefined)) {
+        flashStatus("Couldn't restore the draft");
+        return;
+      }
       if (draft.filename) lastFilename = draft.filename;
       /* Recovered work isn't in a file yet; keep it 'unsaved' so the
          beforeunload guard still warns and the user is nudged to Save. */

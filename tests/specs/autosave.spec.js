@@ -79,6 +79,35 @@ test("after a reload, Restore brings back the exact unsaved work", async ({ app 
   await expect(app.locator("#status")).toContainText("Recovered unsaved work");
 });
 
+test("Restore keeps a draft that won't load, and its banner (#76)", async ({ app }) => {
+  await makeDirtyDraft(app);
+  // Spoil the stored draft as the page loads (a reload flushes the good
+  // one first): text with no nodes, as from a hand edit or a format change.
+  await app.addInitScript((k) => {
+    for (const key of Object.keys(localStorage)) {
+      if (key !== k && !key.startsWith(k + ":")) continue;
+      const d = JSON.parse(localStorage.getItem(key));
+      d.mermaid = "flowchart RL\n";
+      localStorage.setItem(key, JSON.stringify(d));
+    }
+  }, AUTOSAVE_KEY);
+  await reload(app);
+
+  const alerts = [];
+  onDialog(app, (d) => { alerts.push(d.message()); return d.dismiss(); });
+  const banner = app.locator("#recovery-banner");
+  await banner.locator("button.rb-primary").click();
+  await expect.poll(() => alerts).toEqual(["Mermaid file contained no nodes or edges."]);
+  await expect(app.locator("#status")).toHaveText("Couldn't restore the draft");
+  await expect(banner).toBeVisible();
+  expect((await draft(app))?.mermaid, "the draft is kept").toBe("flowchart RL\n");
+
+  // ...and can still be discarded.
+  await banner.locator("button:not(.rb-primary)").click();
+  await expect(banner).toBeHidden();
+  expect(await draft(app)).toBeNull();
+});
+
 test("Discard drops the draft for good", async ({ app }) => {
   await makeDirtyDraft(app);
   await reload(app);
