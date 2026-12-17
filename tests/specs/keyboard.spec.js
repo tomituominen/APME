@@ -531,3 +531,46 @@ test.describe("Enter, the arrows and Delete leave Cmd, Ctrl and Alt to the brows
     expect(await nodeCount(app)).toBe(4);
   });
 });
+
+test.describe("shortcuts work on non-Latin keyboard layouts (#91)", () => {
+  /** Dispatch a keydown as a Russian layout sends it: a Cyrillic key, the Latin key's code. */
+  const press = (app, init) => app.evaluate((init) => {
+    const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    (document.activeElement || document.body).dispatchEvent(e);
+    return e.defaultPrevented;
+  }, init);
+
+  test("Ctrl+S saves", async ({ app }) => {
+    await setup(app);
+    const asked = [];
+    onDialog(app, (d) => { asked.push(d.type()); return d.dismiss(); });
+    expect(await press(app, { key: "ы", code: "KeyS", ctrlKey: true })).toBe(true);
+    await expect.poll(() => asked).toEqual(["prompt"]);
+  });
+
+  test("Ctrl+Z undoes and Ctrl+Shift+Z redoes", async ({ app }) => {
+    await setup(app);
+    await app.keyboard.press("n");
+    await app.keyboard.type("New");
+    await app.keyboard.press("Enter");
+    expect(await nodeCount(app)).toBe(4);
+    expect(await press(app, { key: "я", code: "KeyZ", ctrlKey: true })).toBe(true);
+    expect(await nodeCount(app)).toBe(3);
+    expect(await press(app, { key: "Я", code: "KeyZ", ctrlKey: true, shiftKey: true })).toBe(true);
+    expect(await nodeCount(app)).toBe(4);
+  });
+
+  test("the letter shortcuts work: N adds a node", async ({ app }) => {
+    await setup(app);
+    expect(await press(app, { key: "т", code: "KeyN" })).toBe(true);
+    await expect(app.locator("#inline-editor")).toBeVisible();
+    expect(await nodeCount(app)).toBe(4);
+  });
+
+  test("Option and AltGr letters are still left alone", async ({ app }) => {
+    await setup(app);
+    expect(await press(app, { key: "ß", code: "KeyS", altKey: true, metaKey: true })).toBe(false);
+    expect(await press(app, { key: "ñ", code: "KeyN", altKey: true })).toBe(false);
+    expect(await nodeCount(app)).toBe(3);
+  });
+});

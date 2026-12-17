@@ -1696,20 +1696,32 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       Enter then picks a candidate and Escape cancels the composition, so the
       editors must leave those keys alone. Safari reports the keydown that ends
       a composition with keyCode 229 and isComposing false. */
+  /*  Is e the key for `letter` (lower case)? By the character it types; or,
+      when that is a letter of another script (a Russian, Greek or Hebrew
+      layout), by its place on the keyboard, so Cmd/Ctrl+S and the letter
+      shortcuts work on every layout (#91). A Latin layout such as AZERTY
+      keeps going by the character, as before. */
+  function keyIs(e, letter) {
+    var k = e.key;
+    if (typeof k !== "string" || k.length !== 1) return false;
+    if (/[a-z]/i.test(k)) return k.toLowerCase() === letter;
+    return /[^\x00-\x7f]/.test(k) && /\p{L}/u.test(k) && e.code === "Key" + letter.toUpperCase();
+  }
+
   function isImeKey(e) {
     return !!e.isComposing || e.keyCode === 229;
   }
 
   function onInlineEditorKey(e) {
     if (isImeKey(e)) { e.stopPropagation(); return; }
-    if ((e.key === "s" || e.key === "S") && (e.metaKey || e.ctrlKey) && !e.altKey) {
+    if (keyIs(e, "s") && (e.metaKey || e.ctrlKey) && !e.altKey) {
       /* Commit the label first, then save; the global handler can't see this
          because the editor stops propagation below. */
       e.preventDefault();
       e.stopPropagation();
       commitInlineEditor();
       saveMermaid({ saveAs: e.shiftKey });
-    } else if ((e.key === "o" || e.key === "O") && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+    } else if (keyIs(e, "o") && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
       /* Same as Save above: commit the label, then open. */
       e.preventDefault();
       e.stopPropagation();
@@ -2569,13 +2581,13 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
       /*  Cmd/Ctrl+S and Cmd/Ctrl+O as in the label editor: save the note,
           then save or open the map. Stopping propagation below would hide
           them from the global handler, leaving the browser's own dialogs (#73). */
-      if ((e.key === "s" || e.key === "S") && (e.metaKey || e.ctrlKey) && !e.altKey) {
+      if (keyIs(e, "s") && (e.metaKey || e.ctrlKey) && !e.altKey) {
         e.preventDefault(); e.stopPropagation();
         commitNoteEditor();
         saveMermaid({ saveAs: e.shiftKey });
         return;
       }
-      if ((e.key === "o" || e.key === "O") && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+      if (keyIs(e, "o") && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
         e.preventDefault(); e.stopPropagation();
         commitNoteEditor();
         openGraph();
@@ -6221,7 +6233,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         focus, so it always wins over the browser's "save page" dialog. (The
         inline editor stops propagation on most keys, so it has its own
         Cmd/Ctrl+S handler in onInlineEditorKey.) */
-    if ((e.key === "s" || e.key === "S") && (e.metaKey || e.ctrlKey) && !e.altKey) {
+    if (keyIs(e, "s") && (e.metaKey || e.ctrlKey) && !e.altKey) {
       e.preventDefault();
       saveMermaid({ saveAs: e.shiftKey });
       return;
@@ -6230,7 +6242,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     /*  Cmd/Ctrl+O → Open, like the Open button (including its unsaved-changes
         prompt). preventDefault keeps the browser's own Open dialog away. Not
         with Shift, which browsers use for other things. */
-    if ((e.key === "o" || e.key === "O") && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+    if (keyIs(e, "o") && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
       e.preventDefault();
       openGraph();
       return;
@@ -6252,13 +6264,13 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         graph undo works there too. */
     var textEntry = tag === "INPUT" || tag === "TEXTAREA";
     if (!textEntry && !e.altKey) {
-      var zKey = e.key === "z" || e.key === "Z";
+      var zKey = keyIs(e, "z");
       if (zKey && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         if (e.shiftKey) redo(); else undo();
         return;
       }
-      if ((e.key === "y" || e.key === "Y") && e.ctrlKey && !e.metaKey) {
+      if (keyIs(e, "y") && e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         redo();
         return;
@@ -6298,7 +6310,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
     /* N: create a new free-floating node at the viewport centre. */
     if (!typing && !onButton && !e.ctrlKey && !e.metaKey && !e.altKey
-        && (e.key === "n" || e.key === "N")) {
+        && keyIs(e, "n")) {
       if (!network) return;
       e.preventDefault();
       createFreeNode();
@@ -6307,7 +6319,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
     /* D: flip the layout direction (RTL ↔ LTR), re-flowing the whole graph. */
     if (!typing && !onButton && !e.ctrlKey && !e.metaKey && !e.altKey
-        && (e.key === "d" || e.key === "D")) {
+        && keyIs(e, "d")) {
       if (!network) return;
       e.preventDefault();
       flipDirection();
@@ -6316,7 +6328,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
     /* F: fit the whole graph to the viewport. */
     if (!typing && !onButton && !e.ctrlKey && !e.metaKey && !e.altKey
-        && (e.key === "f" || e.key === "F")) {
+        && keyIs(e, "f")) {
       if (!network) return;
       e.preventDefault();
       fitView({ animation: { duration: 220, easingFunction: "easeOutQuint" } });
@@ -6325,7 +6337,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
 
     /* A: auto layout, un-pin everything, reflow, and fit. */
     if (!typing && !onButton && !e.ctrlKey && !e.metaKey && !e.altKey
-        && (e.key === "a" || e.key === "A")) {
+        && keyIs(e, "a")) {
       if (!network) return;
       e.preventDefault();
       runAutoLayout();
@@ -6335,7 +6347,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     /*  R: rename the selected node inline. Modifier guard keeps Cmd/Ctrl+R
         (browser reload) and Alt+R intact. */
     if (!typing && !onButton && !e.ctrlKey && !e.metaKey && !e.altKey
-        && (e.key === "r" || e.key === "R") && network) {
+        && keyIs(e, "r") && network) {
       var s = network.getSelection();
       if (s && s.nodes.length === 1) {
         e.preventDefault();
@@ -6347,7 +6359,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
     /*  C: enter connect mode. The next click on a node connects from the
         currently-selected source to that target (see Section 2). */
     if (!typing && !onButton && !e.ctrlKey && !e.metaKey && !e.altKey
-        && (e.key === "c" || e.key === "C") && network) {
+        && keyIs(e, "c") && network) {
       var seSel = network.getSelection();
       if (seSel && seSel.nodes.length === 1) {
         e.preventDefault();
@@ -6362,7 +6374,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         anchored near the node (same editor the right-click → Note action
         uses). Plain Enter saves, Shift+Enter adds a newline, Esc cancels. */
     if (!typing && !onButton && !e.ctrlKey && !e.metaKey && !e.altKey
-        && (e.key === "e" || e.key === "E") && network) {
+        && keyIs(e, "e") && network) {
       var enSel = network.getSelection();
       if (enSel && enSel.nodes.length === 1) {
         e.preventDefault();
@@ -6388,7 +6400,7 @@ function zu(){return zu=Object.assign||function(g){for(var t=1;t<arguments.lengt
         browser might claim (Cmd/Ctrl+E and Cmd/Ctrl+Shift+E are search and
         devtools shortcuts in some browsers). */
     if (!typing && !onButton && !e.ctrlKey && !e.metaKey && !e.altKey
-        && (e.key === "x" || e.key === "X")) {
+        && keyIs(e, "x")) {
       e.preventDefault();
       showExportPanel();
       return;
